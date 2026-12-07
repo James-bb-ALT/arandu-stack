@@ -28,6 +28,40 @@ TECHNICAL_SUFFIXES = {
     'update','battery','bateria','voltage','tensao','firmware','rssi','lqi','linkquality','diagnostic','config',
     'power on behavior','do not disturb','current temperature','current status','state','status'
 }
+# Verbos de ação (folded) que o ASR pode partir em dois tokens. A junção só
+# acontece em posição de comando e com evidência de alvo no resto da cláusula
+# (ver repair_split_actions / Decoder._split_action_verb), por isso "a paga
+# mensal" ou "a liga metálica" não mudam. Auditoria do corretor, 2026-12-07:
+# o sintoma "desliga" -> "desde liga" não era coberto por nenhuma camada.
+SPLIT_ACTION_VERBS = frozenset(ACTIONS)
+# Confusão observada: "desliga" sai do ASR como "desde liga" ("des" vira
+# "desde", com um "de" a mais). Não é uma partição por concatenação.
+DESDE_LIG_FORMS = {'liga': 'desliga', 'ligar': 'desligar', 'ligue': 'desligue'}
+# Artigos espúrios antes de um verbo válido ("a acende a luz").
+SPURIOUS_ARTICLES = frozenset({'a', 'o'})
+# O que pode preceder o verbo partido no início de um comando.
+COMMAND_PREFIXES = frozenset({'nao', 'nunca', 'jamais', 'e', 'ou', 'mas', 'favor'})
+# Palavras de alvo genéricas (dispositivo/cômodo) usadas como evidência de
+# que o resto da cláusula é um comando e não fala livre.
+TARGET_STEMS = frozenset({
+    'luz','lampada','luminaria','abajur','lustre','plafon','led','ventilador','tv','televisao',
+    'ar','condicionado','porta','janela','portao','cortina','persiana','fechadura','volume',
+    'temperatura','quarto','sala','cozinha','escritorio','banheiro','aspirador','robo',
+    'cafeteira','geladeira','fogao','forno','chuveiro','torneira','som','musica','alarme',
+    'timer','camera','interruptor','tomada','corredor','garagem','varanda','lavanderia',
+    'area','quintal','sensor','termostato','umidificador','aquecedor','climatizador',
+    'tranca','cadeado','spotify','radio','canal','brilho','cor','cena','rotina','automacao',
+})
+# Alvos partidos pelo ASR: (primeiro, segundo) -> chave do vocabulário (norm).
+# Só "te ve" -> "tv" por agora: é a confusão observada (já listada nas
+# acoustic phrases do legacy) e o gating no Decoder impede "ele te vê na
+# rua" -> "ele TV". A chave é "tv"; o display canónico "TV" vem do termo.
+SPLIT_TARGETS = {('te', 've'): 'tv'}
+# Família liga/desliga para o dedup de ações adjacentes no início da cláusula.
+ON_OFF_ACTIONS = frozenset({
+    'liga','ligue','ligar','desliga','desligue','desligar',
+    'acende','acenda','acender','apaga','apague','apagar',
+})
 
 
 def fold(s: str) -> str:
@@ -593,6 +627,115 @@ class AranduLexicalResolver:
             pos=max(0,m.start()-1)
         return out,changes
 
+    def repair_split_actions(self, text: str):
+        """Rejunta verbos de ação partidos pelo ASR ("desliga" -> "desde liga").
+
+        O ASR pode partir um verbo em dois tokens ("des liga", "a paga",
+        "li ga") ou trocar a sílaba inicial por uma palavra parecida
+        ("desde liga"). Nenhuma camada anterior rejuntava estes casos: o
+        fuzzy trabalha token a token e o rescue inferia o verbo do primeiro
+        token deixando o resto para trás ("desliga liga a luz").
+
+        A junção só acontece em posição de comando (início da cláusula, ou
+        depois de negação/conector) e com evidência de alvo no resto da
+        cláusula, por isso fala livre como "a paga mensal" ou "a liga
+        metálica" não muda. Sem alvo, não se junta: "desde liga" sem alvo
+        é ambíguo entre "desliga" e "liga", e trocar a ação sem evidência
+        seria pior do que deixar o texto como está.
+        """
+        changes = []
+        parts = re.split(r'([,;.!?]+)', text)
+        for pi in range(0, len(parts), 2):
+            clause = parts[pi]
+            if not fold(clause):
+                continue
+            ms = list(re.finditer(r"[\wÀ-ÿ+-]+", clause, flags=re.UNICODE))
+            if len(ms) < 2:
+                continue
+            ft = [fold(m.group(0)) for m in ms]
+
+            def has_target(start_idx):
+                for j in range(start_idx, min(len(ms), start_idx + 6)):
+                    w = ft[j]
+                    if w in TARGET_STEMS or w in self.area_fold:
+                        return True
+                    for dev, _is_light in self._device_term_meta:
+                        if w == dev or (' ' not in dev and fuzz.ratio(w, dev) >= 90):
+                            return True
+                    for nf, _name, _eid, _dom, _area in self._real_names:
+                        if len(nf) >= 4 and nf == w:
+                            return True
+                return False
+
+            def command_position(idx):
+                if idx == 0:
+                    return True
+                return ft[idx - 1] in COMMAND_PREFIXES
+
+            repls = []
+            i = 0
+            while i < len(ms):
+                # "des de liga" -> "desliga" (três tokens).
+                if (i + 2 < len(ms) and ft[i] == 'des' and ft[i + 1] == 'de'
+                        and ft[i + 2] in DESDE_LIG_FORMS and command_position(i)
+                        and has_target(i + 3)):
+                    repls.append((ms[i].start(), ms[i + 2].end(),
+                                  clause[ms[i].start():ms[i + 2].end()],
+                                  DESDE_LIG_FORMS[ft[i + 2]]))
+                    i += 3
+                    continue
+                if i + 1 >= len(ms):
+                    break
+                verb = None
+                joined = ft[i] + ft[i + 1]
+                if joined in SPLIT_ACTION_VERBS:
+                    verb = joined
+                elif ft[i] == 'desde' and ft[i + 1] in DESDE_LIG_FORMS:
+                    verb = DESDE_LIG_FORMS[ft[i + 1]]
+                elif ft[i] in SPURIOUS_ARTICLES and ft[i + 1] in SPLIT_ACTION_VERBS:
+                    verb = ft[i + 1]
+                if verb is not None and command_position(i) and has_target(i + 2):
+                    repls.append((ms[i].start(), ms[i + 1].end(),
+                                  clause[ms[i].start():ms[i + 1].end()], verb))
+                    i += 2
+                    continue
+                i += 1
+            for rs, re_, before, verb in reversed(repls):
+                clause = clause[:rs] + verb + clause[re_:]
+                changes.append(Change(before, verb, 'split_action_repair', 95.0, 'command_gated'))
+            parts[pi] = clause
+        return ''.join(parts), changes
+
+    def deduplicate_adjacent_actions(self, text: str):
+        """Remove uma ação duplicada no início da cláusula ("desliga liga ...").
+
+        Restos de reparos de fragmentos podem deixar dois verbos liga/desliga
+        adjacentes no início do comando. Só atua na família liga/desliga
+        (a que o artefacto produz) e só no início da cláusula, depois de
+        uma eventual negação. "para" fica fora de propósito: é também
+        preposição ("para ligar a luz").
+        """
+        changes = []
+        parts = re.split(r'([,;.!?]+)', text)
+        for pi in range(0, len(parts), 2):
+            clause = parts[pi]
+            ms = list(re.finditer(r"[\wÀ-ÿ+-]+", clause, flags=re.UNICODE))
+            if len(ms) < 2:
+                continue
+            ft = [fold(m.group(0)) for m in ms]
+            start = 0
+            if ft[0] in {'nao', 'nunca', 'jamais'}:
+                start = 1
+            if start + 1 >= len(ms):
+                continue
+            if ft[start] in ON_OFF_ACTIONS and ft[start + 1] in ON_OFF_ACTIONS:
+                before = clause[ms[start].start():ms[start + 1].end()]
+                clause = clause[:ms[start + 1].start()].rstrip() + clause[ms[start + 1].end():]
+                changes.append(Change(before, ms[start].group(0),
+                                      'duplicate_action_dedup', 96.0, 'clause_start'))
+            parts[pi] = clause
+        return ''.join(parts), changes
+
     def deduplicate_adjacent_targets(self, text: str):
         """Collapse immediate duplicate HA targets without scanning the whole inventory.
 
@@ -919,7 +1062,7 @@ class AranduLexicalResolver:
         elif profile=='fuzzy_only': out,changes=self.fuzzy_only(out)
         elif profile=='inventory_only': out,changes=self.inventory_only(out)
         elif profile=='full':
-            for fn in (self.normalize_only,self.acoustic_only,self.generalized_command_rescue,self.command_rescue,self.cleanup_abandoned_action_fragments,self.fuzzy_only,self.normalize_action_tokens,self.inventory_only,self.final_owner_cleanup,self.deduplicate_adjacent_targets):
+            for fn in (self.normalize_only,self.acoustic_only,self.repair_split_actions,self.generalized_command_rescue,self.command_rescue,self.cleanup_abandoned_action_fragments,self.fuzzy_only,self.normalize_action_tokens,self.deduplicate_adjacent_actions,self.inventory_only,self.final_owner_cleanup,self.deduplicate_adjacent_targets):
                 out,ch=fn(out); changes.extend(ch)
             out=prettify_basic(out)
         else: raise ValueError('perfil desconhecido: '+profile)

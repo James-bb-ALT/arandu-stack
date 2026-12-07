@@ -42,7 +42,7 @@ class FastConformerBackend:
 _UNSET = object()
 
 
-def create_backend(model, directory, threads=2, *, memory_limit_mb=_UNSET):
+def create_backend(model, directory, threads=2, *, memory_limit_mb=_UNSET, chunk_ms=None):
     from model_catalog import validate
     validate(model)
     if type(threads) is not int or not 1 <= threads <= 4:
@@ -68,6 +68,14 @@ def create_backend(model, directory, threads=2, *, memory_limit_mb=_UNSET):
         from model_catalog import CATALOG
         mem_limit = int(CATALOG.get('nemotron_unified_0_6b', {}).get('memory_limit_mb', 4608)) if memory_limit_mb is _UNSET else memory_limit_mb
         return NemotronUnifiedBackend(directory, threads, memory_limit_mb=mem_limit)
+    elif model == 'nemotron_ptbr_int4':
+        from nemotron_ptbr_backend import NemotronPtbrBackend
+        from model_catalog import CATALOG
+        mem_limit = int(CATALOG.get('nemotron_ptbr_int4', {}).get('memory_limit_mb', 2048)) if memory_limit_mb is _UNSET else memory_limit_mb
+        kwargs = {'memory_limit_mb': mem_limit}
+        if chunk_ms is not None:
+            kwargs['chunk_ms'] = int(chunk_ms)
+        return NemotronPtbrBackend(directory, threads, **kwargs)
     elif model == 'orukeet_int8':
         from orukeet_backend import OrukeetBackend
         factory = OrukeetBackend

@@ -155,7 +155,12 @@ impl Snapshot<'_> {
                         if before && after {
                             spans.push((absolute, end));
                         }
-                        search = absolute + 1;
+                        // Advance past the first char of the match, not
+                        // one byte: a normalized id starting with a
+                        // multibyte char would otherwise leave `search`
+                        // mid-char and panic on the next slice.
+                        search =
+                            absolute + row.normalized_id.chars().next().map_or(1, char::len_utf8);
                     }
                     None => break,
                 }
@@ -1018,5 +1023,32 @@ mod tests {
                 candidates: vec!["one".to_owned(), "two".to_owned()],
             }
         );
+    }
+
+    #[test]
+    fn rigid_spans_advance_past_multibyte_id_start() {
+        let entity = entity(
+            "multi",
+            "light.multi",
+            "light",
+            None,
+            "multi",
+            &[],
+            &[Action::TurnOn],
+        );
+        let snapshot = Snapshot {
+            area_ids: BTreeSet::new(),
+            rows: vec![IndexedEntity {
+                entity: &entity,
+                normalized_id: "ßtest".to_owned(),
+                normalized_aliases: vec![],
+                normalized_display: "multi".to_owned(),
+            }],
+            areas: vec![],
+        };
+        // First occurrence has no word boundary before it; the scan
+        // must advance past the multibyte "ß" instead of slicing
+        // mid-character and panicking.
+        assert_eq!(snapshot.rigid_spans("xßtest ßtest"), vec![(8, 14)]);
     }
 }

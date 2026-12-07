@@ -42,7 +42,12 @@ impl Drop for ConnectionGuard {
     }
 }
 
-/// Serve local requests until accepting a connection fails.
+/// Serve local requests until the listener fails.
+///
+/// A transient `accept` error (interrupted, aborted handshake) or a
+/// failure to spawn the connection thread drops only that connection
+/// attempt; the server keeps serving. A permanent listener error
+/// still stops the loop.
 ///
 /// # Errors
 ///
@@ -50,7 +55,18 @@ impl Drop for ConnectionGuard {
 pub fn serve(listener: &TcpListener) -> std::io::Result<()> {
     let active = Arc::new(AtomicUsize::new(0));
     loop {
-        let (mut stream, _) = listener.accept()?;
+        let mut stream = match listener.accept() {
+            Ok((stream, _)) => stream,
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    ErrorKind::Interrupted | ErrorKind::ConnectionAborted | ErrorKind::WouldBlock
+                ) =>
+            {
+                continue;
+            }
+            Err(error) => return Err(error),
+        };
         if active.fetch_add(1, Ordering::AcqRel) >= MAX_CONNECTIONS {
             active.fetch_sub(1, Ordering::AcqRel);
             let _ = stream.set_nonblocking(true);
@@ -58,13 +74,17 @@ pub fn serve(listener: &TcpListener) -> std::io::Result<()> {
             continue;
         }
         let guard = ConnectionGuard(Arc::clone(&active));
-        let handle = thread::Builder::new()
-            .name("local-nlu-http".to_owned())
-            .spawn(move || {
-                let _guard = guard;
-                let _ = handle_connection(&mut stream);
-            })?;
-        drop(handle);
+        // Detach the thread. On spawn failure the guard moved into
+        // the closure is dropped and releases the connection count;
+        // either way the server keeps serving.
+        drop(
+            thread::Builder::new()
+                .name("local-nlu-http".to_owned())
+                .spawn(move || {
+                    let _guard = guard;
+                    let _ = handle_connection(&mut stream);
+                }),
+        );
     }
 }
 

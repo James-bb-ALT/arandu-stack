@@ -122,7 +122,10 @@ fn find_word(haystack: &str, needle: &str, from: usize) -> Option<usize> {
         if before && after {
             return Some(found);
         }
-        search = found + 1;
+        // Advance past the first char of the needle, not one byte: an
+        // area name starting with a multibyte char would otherwise
+        // leave `search` mid-char and panic on the next slice.
+        search = found + needle.chars().next().map_or(1, char::len_utf8);
     }
     None
 }
@@ -680,5 +683,15 @@ mod tests {
             &extraction.text[mention.span[0]..mention.span[1]],
             mention.text
         );
+    }
+
+    #[test]
+    fn find_word_advances_past_multibyte_needle_start() {
+        // First occurrence has no word boundary before it; the scan
+        // must advance past the multibyte "â" instead of slicing
+        // mid-character and panicking.
+        assert_eq!(find_word("xâmpada âmpada", "âmpada", 0), Some(9));
+        assert_eq!(find_word("âmpada", "âmpada", 0), Some(0));
+        assert_eq!(find_word("xâmpada", "âmpada", 0), None);
     }
 }

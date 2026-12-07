@@ -157,6 +157,102 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await runtime.process(input_())).code, "cancelled")
         self.assertEqual(len(hass.services.calls), 1)
 
+    async def test_deterministic_failure_does_not_block_immediate_retry(self):
+        # The anti-duplicate guard must only cover attempts whose
+        # outcome is uncertain. A plan that fails deterministically
+        # (second target unavailable at execution time) leaves the
+        # guard disarmed, so repeating the command retries it instead
+        # of answering "cancelled".
+        hass = hass_()
+        add(hass, "reg_fan2", "fan.second", "Segundo ventilador", {"supported_features": 49, "percentage": 50})
+        hass.services.after_call = lambda: setattr(hass.states._states["fan.second"], "state", "unavailable")
+        runtime = ContextualRuntime(hass, Client(plan(operation("percentage", ["reg_fan", "reg_fan2"], {"value": 50}))))
+        first = await runtime.process(input_())
+        self.assertEqual(first.code, "partial_failure", first)
+        self.assertEqual(len(hass.services.calls), 1)
+        hass.services.after_call = None
+        hass.states._states["fan.second"].state = "off"
+        second = await runtime.process(input_())
+        self.assertNotEqual(second.code, "cancelled", second)
+        self.assertEqual(second.code, "success", second)
+        self.assertEqual(len(hass.services.calls), 3)
+
+    async def test_progressive_v5_plan_keeps_operation_intent(self):
+        # A v5-reviewed plan used to build Operation without its
+        # required `intent`, so every approved v5 plan failed with a
+        # TypeError swallowed as `unavailable`. The intent the engine
+        # assigned ("progressive.<action>" or the v4 intent) must
+        # reach execution.
+        from custom_components.local_nlu.progressive_orchestrator import ProgressiveResult
+
+        # The v5 block lazily imports the HA HTTP client; the test
+        # doubles for Home Assistant do not provide it yet.
+        import types as _types
+
+        _aiohttp_client = _types.ModuleType("homeassistant.helpers.aiohttp_client")
+        _aiohttp_client.async_get_clientsession = lambda hass: None
+        sys.modules.setdefault(
+            "homeassistant.helpers.aiohttp_client", _aiohttp_client
+        )
+
+        class StubOrchestrator:
+            def __init__(self, result):
+                self.result = result
+
+            async def resolve(self, **kwargs):
+                return self.result
+
+        for kind, ops in [
+            ("execute_plan", [{"intent": "progressive.turn_on", "action": "turn_on", "targets": ["reg_light"], "parameters": {}, "evidence": ["review"]}]),
+            ("nlu_direct", [{"intent": "light.turn_on", "action": "turn_on", "targets": ["reg_light"], "parameters": {}, "evidence": ["nlu"]}]),
+            ("execute_plan", [{"action": "turn_on", "targets": ["reg_light"], "parameters": {}, "evidence": ["review"]}]),
+        ]:
+            hass = hass_()
+            client = Client({"version": 4, "status": "no_match"})
+            client.async_interpret_v5 = lambda payload: asyncio.sleep(0, result={})
+            client.async_review_v5 = lambda payload: asyncio.sleep(0, result={})
+            options = {"decision_enabled": True}
+            runtime = ContextualRuntime(hass, client, lambda: options)
+            runtime._progressive_orchestrator = StubOrchestrator(
+                ProgressiveResult(kind, operations=tuple(ops), trace={})
+            )
+            result = await runtime.process(input_())
+            self.assertEqual(result.code, "success", (kind, ops, result))
+            self.assertEqual(len(hass.services.calls), 1)
+            self.assertEqual(hass.services.calls[0]["domain"], "light")
+            self.assertEqual(hass.services.calls[0]["service"], "turn_on")
+
+    async def test_cancel_reports_failed_playback_stop(self):
+        # Cancelling used to answer with empty speech even when the
+        # stop call failed, so the user heard silence while the music
+        # kept playing. A failed stop must be spoken.
+        hass = hass_()
+        add(hass, "reg_player", "media_player.sala", "Player da sala", {"supported_features": 4096}, state="playing")
+        hass.services.available.update({("media_player", "media_stop"), ("media_player", "media_pause")})
+
+        def _fail():
+            raise RuntimeError("stop failed")
+
+        hass.services.after_call = _fail
+        options = {"voice_output_bindings": {"device:dev1": "media_player.sala"}}
+        runtime = ContextualRuntime(hass, Client({"version": 4, "status": "no_match"}), lambda: options)
+        user_input = SimpleNamespace(text="para", context=SimpleNamespace(user_id="user"), conversation_id="fixture", device_id="dev1", satellite_id=None, language="pt-BR")
+        result = await runtime.cancel_request(user_input, options)
+        self.assertEqual(result.code, "cancelled", result)
+        self.assertEqual(result.response_text, "Não consegui parar a reprodução.", result)
+        self.assertEqual(len(hass.services.calls), 1)
+
+    async def test_scheduled_job_failure_is_logged(self):
+        # A scheduled job that does not execute used to fail silently:
+        # the caller only marked it failed. The executor must log it.
+        hass = hass_()
+        runtime = ContextualRuntime(hass, Client({"version": 4, "status": "no_match"}))
+        job = SimpleNamespace(target_action="turn_on", authority={})
+        with self.assertLogs("custom_components.local_nlu.contextual_runtime", level="WARNING") as logs:
+            executed = await runtime._execute_scheduled(job)
+        self.assertFalse(executed)
+        self.assertTrue(any("scheduled job did not execute" in line for line in logs.output))
+
     async def test_relative_multi_target_rechecks_each_value_after_prior_call(self):
         hass = hass_()
         add(hass, "reg_fan2", "fan.second", "Segundo ventilador", {"supported_features": 49, "percentage": 50})

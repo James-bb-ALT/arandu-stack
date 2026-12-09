@@ -43,7 +43,7 @@ jobs:
           cargo --version
           rm -rf /tmp/nlu-standalone
           cp -R arandu_stack/rootfs/modules/arandu_nlu/rootfs/src/addon /tmp/nlu-standalone
-          cargo metadata --manifest-path /tmp/nlu-standalone/engine/Cargo.toml --locked --offline --format-version 1 > /dev/null
+          (cd /tmp/nlu-standalone && cargo metadata --manifest-path engine/Cargo.toml --locked --offline --format-version 1 > /dev/null)
 
   unit-tests:
     name: Job 2 — Unit & Security Tests

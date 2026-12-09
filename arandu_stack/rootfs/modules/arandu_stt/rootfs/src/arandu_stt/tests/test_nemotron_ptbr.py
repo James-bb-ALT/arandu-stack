@@ -23,6 +23,13 @@ from nemotron_ptbr_backend import (
     detokenize,
     validate_fixed_language,
 )
+from nemotron_ptbr_cpu import (
+    describe_cpu_features,
+    detect_cpu_features,
+    has_avx512,
+    mlas_dispatch_tier,
+    validate_cpu_features,
+)
 from nemotron_ptbr_features import MelExtractor, StreamingMel, compute_mel_offline
 
 
@@ -405,6 +412,133 @@ class TestCatalogAndFactory(unittest.TestCase):
             engine = Engine(make_model_dir(Path(tmp)), 2, 'nemotron_ptbr_int4',
                             resident_policy='LAZY', chunk_ms=560)
             self.assertEqual(engine.chunk_ms, 560)
+
+
+I5_6500T_FLAGS = (
+    'fpu vme de pse tsc msr pae mce cx8 apic sep mtrr pge mca cmov pat pse36 '
+    'clflush dts acpi mmx fxsr sse sse2 ss ht tm pbe syscall nx pdpe1gb rdtscp lm '
+    'constant_tsc art arch_perfmon pebs bts rep_good nopl xtopology nonstop_tsc '
+    'cpuid aperfmperf tsc_known_freq pni pclmulqdq dtes64 monitor ds_cpl vmx est '
+    'tm2 ssse3 sdbg fma cx16 xtpr pdcm pcid sse4_1 sse4_2 x2apic movbe popcnt '
+    'tsc_deadline_timer aes xsave avx f16c rdrand lahf_lm abm 3dnowprefetch '
+    'cpuid_fault epb invpcid_single pti ssbd ibrs ibpb stibp tpr_shadow vnmi '
+    'flexpriority ept vpid ept_ad fsgsbase tsc_adjust bmi1 avx2 smep bmi2 erms '
+    'invpcid mpx rdseed adx smap clflushopt intel_pt xsaveopt xsavec xgetbv1 '
+    'xsaves dtherm ida arat pln pts hwp hwp_notify hwp_act_window hwp_epp '
+    'md_clear flush_l1d'
+)
+
+EPYC_FLAGS = (
+    'fpu vme de pse tsc msr pae mce cx8 apic sep mtrr pge mca cmov pat pse36 '
+    'clflush mmx fxsr sse sse2 ht syscall nx mmxext fxsr_opt pdpe1gb rdtscp lm '
+    'constant_tsc rep_good nopl xtopology nonstop_tsc cpuid extd_apicid '
+    'tsc_known_freq pni pclmulqdq ssse3 fma cx16 pcid sse4_1 sse4_2 x2apic movbe '
+    'popcnt tsc_deadline_timer aes xsave avx f16c rdrand hypervisor lahf_lm '
+    'cmp_legacy cr8_legacy abm sse4a misalignsse 3dnowprefetch osvw topoext '
+    'perfctr_core cpuid_fault ssbd perfmon_v2 ibrs ibpb stibp ibrs_enhanced '
+    'vmmcall fsgsbase tsc_adjust bmi1 avx2 smep bmi2 erms invpcid avx512f '
+    'avx512dq adx smap avx512ifma clflushopt clwb avx512cd sha_ni avx512bw '
+    'avx512vl xsaveopt xsavec xgetbv1 xsaves user_shstk avx_vnni avx512_bf16 '
+    'clzero xsaveerptr wbnoinvd arat npt lbrv nrip_save tsc_scale vmcb_clean '
+    'flushbyasid pausefilter pfthreshold v_vmsave_vmload vgif vnmi avx512vbmi '
+    'umip pku ospke avx512_vbmi2 gfni vaes vpclmulqdq avx512_vnni avx512_bitalg '
+    'avx512_vpopcntdq la57 rdpid movdiri movdir64b fsrm avx512_vp2intersect '
+    'flush_l1d arch_capabilities'
+)
+
+
+def _cpuinfo(flags: str, model: str = 'Test CPU') -> str:
+    return f'processor\t: 0\nmodel name\t: {model}\nflags\t\t: {flags}\n'
+
+
+class TestCpuFeatures(unittest.TestCase):
+    def test_detect_epyc_avx512_vnni(self):
+        feats = detect_cpu_features(_cpuinfo(EPYC_FLAGS, 'AMD EPYC 9D25'))
+        self.assertTrue(feats['avx2'])
+        self.assertTrue(feats['avx_vnni'])
+        self.assertTrue(has_avx512(feats))
+        self.assertTrue(feats['avx512_vnni'])
+        tier = mlas_dispatch_tier(feats)
+        self.assertEqual(tier, {'sgemm': 'avx512f', 'qnbit': 'avx512vnni'})
+
+    def test_detect_i5_6500t_avx2_only(self):
+        feats = detect_cpu_features(_cpuinfo(I5_6500T_FLAGS, 'Intel Core i5-6500T'))
+        self.assertTrue(feats['avx2'])
+        self.assertTrue(feats['fma'])
+        self.assertFalse(feats['avx_vnni'])
+        self.assertFalse(feats['avx512f'])
+        self.assertFalse(feats['avx512_vnni'])
+        self.assertFalse(has_avx512(feats))
+        tier = mlas_dispatch_tier(feats)
+        self.assertEqual(tier, {'sgemm': 'fma3', 'qnbit': 'avx2'})
+
+    def test_detect_avx512_without_vnni(self):
+        feats = detect_cpu_features(_cpuinfo(
+            'avx avx2 fma avx512f avx512bw avx512dq avx512vl'))
+        self.assertTrue(has_avx512(feats))
+        self.assertEqual(mlas_dispatch_tier(feats), {'sgemm': 'avx512f', 'qnbit': 'avx512'})
+
+    def test_detect_avx2_vnni_only(self):
+        feats = detect_cpu_features(_cpuinfo('avx avx2 fma avx_vnni'))
+        self.assertFalse(has_avx512(feats))
+        self.assertEqual(mlas_dispatch_tier(feats), {'sgemm': 'fma3', 'qnbit': 'avx2vnni'})
+
+    def test_detect_unavailable_never_raises(self):
+        feats = detect_cpu_features('')
+        self.assertEqual(feats, {flag: False for flag in feats})
+        self.assertEqual(mlas_dispatch_tier(feats), {'sgemm': 'sse', 'qnbit': 'sse2'})
+        self.assertIn('AVX-512', describe_cpu_features(feats))
+
+    def test_validate_only_auto(self):
+        self.assertEqual(validate_cpu_features(None), 'auto')
+        self.assertEqual(validate_cpu_features('auto'), 'auto')
+        self.assertEqual(validate_cpu_features('AUTO'), 'auto')
+        for bad in ('avx512', 'avx512f', 'avx2', 'vnni', 'force', ''):
+            with self.assertRaisesRegex(ValueError, 'somente .auto.', msg=bad):
+                validate_cpu_features(bad)
+
+    def test_backend_rejects_forced_cpu_features(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaisesRegex(ValueError, 'somente .auto.'):
+                NemotronPtbrBackend(make_model_dir(Path(tmp)), cpu_features='avx512')
+            ok = NemotronPtbrBackend(make_model_dir(Path(tmp)), cpu_features='auto')
+            self.assertEqual(ok.cpu_features_mode, 'auto')
+            # Health is self-consistent: dispatch is derived from detection.
+            self.assertEqual(ok.mlas_dispatch, mlas_dispatch_tier(ok.cpu_features))
+
+    def test_backend_env_override_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(
+                os.environ, {'ARANDU_NEMOTRON_PTBR_CPU_FEATURES': 'avx512'}):
+            with self.assertRaises(ValueError):
+                NemotronPtbrBackend(make_model_dir(Path(tmp)))
+
+    def test_health_reports_cpu_and_dispatch(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            backend, _fake = load_backend(Path(tmp))
+            health = backend.health()
+            self.assertEqual(health['cpu_features_mode'], 'auto')
+            self.assertIsInstance(health['cpu_features'], dict)
+            self.assertEqual(health['mlas_dispatch'],
+                             mlas_dispatch_tier(health['cpu_features']))
+            self.assertEqual(health['avx512'], has_avx512(health['cpu_features']))
+            self.assertIn('onnxruntime_version', health)
+            backend.close()
+
+    def test_factory_and_engine_pass_cpu_features(self):
+        from backends import create_backend
+        from server import Engine
+
+        with tempfile.TemporaryDirectory() as tmp:
+            backend = create_backend('nemotron_ptbr_int4', make_model_dir(Path(tmp)), 2,
+                                     cpu_features='auto')
+            self.assertEqual(backend.cpu_features_mode, 'auto')
+            with self.assertRaises(ValueError):
+                create_backend('nemotron_ptbr_int4', make_model_dir(Path(tmp)), 2,
+                               cpu_features='avx512')
+            engine = Engine(make_model_dir(Path(tmp)), 2, 'nemotron_ptbr_int4',
+                            resident_policy='LAZY', chunk_ms=560)
+            self.assertEqual(engine.cpu_features, 'auto')
+            self.assertEqual(engine.metadata()['cpu_features'], 'auto')
 
 
 if __name__ == '__main__':

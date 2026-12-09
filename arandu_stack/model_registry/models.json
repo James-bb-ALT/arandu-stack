@@ -1382,7 +1382,7 @@
       "ram_estimate_mb": 900,
       "supports_cpu": true,
       "supports_gpu_intel": false,
-      "min_runtime_version": "4.2.0",
+      "min_runtime_version": "4.2.1",
       "downloadable": true,
       "testable": true,
       "recommended": false,

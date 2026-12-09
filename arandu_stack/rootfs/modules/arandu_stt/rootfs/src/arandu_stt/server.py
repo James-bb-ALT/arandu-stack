@@ -37,7 +37,7 @@ NAME = 'arandu-fastconformer-ptbr-int8'  # Preserve Assist's existing selected m
 UPSTREAM = 'https://huggingface.co/nvidia/stt_pt_fastconformer_hybrid_large_pc'
 MAX_SECONDS = 35
 MAX_INPUT_BYTES = 2 * 16000 * MAX_SECONDS
-VERSION = '4.2.0'
+VERSION = '4.2.1'
 
 
 def pcm16_to_float32(pcm: bytes) -> np.ndarray:
@@ -102,12 +102,15 @@ def _process_tree_rss_bytes() -> int:
 
 
 class Engine:
-    def __init__(self, model_dir: Path, threads: int, model='fastconformer', variant='adapted', resident_policy='RESIDENT', chunk_ms=560):
+    def __init__(self, model_dir: Path, threads: int, model='fastconformer', variant='adapted', resident_policy='RESIDENT', chunk_ms=560, cpu_features='auto'):
         if resident_policy not in {'RESIDENT', 'LAZY', 'OFF'}:
             raise ValueError(f'Política STT inválida: {resident_policy}')
         self.model_dir = Path(model_dir)
         self.model, self.variant, self.threads = model, variant, threads
         self.chunk_ms = int(chunk_ms)
+        # Nemotron only: 'auto' — ONNX Runtime dispatches AVX2/AVX-512 by
+        # CPUID; validated by the backend (other values raise ValueError).
+        self.cpu_features = cpu_features
         self.resident_policy = resident_policy
         manifest_path = self.model_dir / 'manifest.json'
         self.manifest = json.loads(manifest_path.read_text(encoding='utf-8')) if manifest_path.exists() else {}
@@ -138,7 +141,7 @@ class Engine:
             self.state = 'loading'
             self.last_load_error = None
             try:
-                backend = create_backend(self.model, self.model_dir, self.threads, chunk_ms=self.chunk_ms).load()
+                backend = create_backend(self.model, self.model_dir, self.threads, chunk_ms=self.chunk_ms, cpu_features=self.cpu_features).load()
                 if _process_tree_rss_bytes() > CATALOG[self.model]['memory_limit_mb'] * 1024**2:
                     backend.close()
                     self.state = 'degraded'
@@ -213,6 +216,7 @@ class Engine:
             'variant': self.variant,
             'backend': CATALOG[self.model]['runtime'],
             'chunk_ms': self.chunk_ms,
+            'cpu_features': self.cpu_features,
             'public_service_id': NAME,
             'threads': self.threads,
             'device': 'cpu',
@@ -515,6 +519,9 @@ def parse_args(argv=None):
     p.add_argument('--threads', type=int, default=2)
     p.add_argument('--chunk-ms', type=int, default=560,
                    help='Tamanho do chunk de streaming em ms (Nemotron PT-BR INT4: somente 560)')
+    p.add_argument('--cpu-features', default='auto',
+                   help="Detecção de instruções SIMD do Nemotron PT-BR (somente 'auto': "
+                        "o ONNX Runtime usa AVX-512 quando presente e AVX2 caso contrário)")
     p.add_argument('--max-clients', type=int, default=16)
     p.add_argument('--padding-ms', type=int, choices=(0,100,200,300), default=0)
     p.add_argument('--profile', choices=('raw','normalize_only','acoustic_only','fuzzy_only','inventory_only','full','legacy_full'), default='full')
@@ -568,7 +575,7 @@ async def main(argv=None):
     resolver = ContextualResolver(a.inventory, HERE/'resources', config_path=a.lexical_config, overrides=overrides)
     LOG.info('Carregando %s | threads=%s | profile=%s | padding=%sms', a.stt_model, a.threads, a.profile, a.padding_ms)
     LOG.info('Resolver: %s', resolver.stats())
-    engine = Engine(a.model_dir, a.threads, a.stt_model, a.model_variant, resident_policy=a.resident_policy, chunk_ms=a.chunk_ms)
+    engine = Engine(a.model_dir, a.threads, a.stt_model, a.model_variant, resident_policy=a.resident_policy, chunk_ms=a.chunk_ms, cpu_features=a.cpu_features)
     engine.client_limit = a.max_clients
     metrics = Metrics(a.metrics, a.debug_text, a.stt_model, a.model_variant)
     server = AsyncServer.from_uri(a.uri)

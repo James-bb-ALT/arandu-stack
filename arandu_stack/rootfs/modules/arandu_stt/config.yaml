@@ -1,5 +1,5 @@
 name: Arandu STT
-version: "4.2.0"
+version: "4.2.1"
 slug: arandu_stt
 description: "STT PT-BR com dez opções, Parakeet TDT FP32/INT8, Nemotron 3.5 PT-BR INT4 (experimental), correção contextual e Wyoming"
 arch:
@@ -26,6 +26,7 @@ options:
   model_variant: adapted
   threads: 2
   nemotron_chunk_ms: 560
+  nemotron_cpu_features: auto
   max_clients: 16
   padding_ms: 0
   profile: full
@@ -43,6 +44,7 @@ schema:
   model_variant: "list(adapted|original)"
   threads: "int(1,4)"
   nemotron_chunk_ms: "int(80,1120)"
+  nemotron_cpu_features: "list(auto)"
   max_clients: "int(1,32)"
   padding_ms: "list(0|100|200|300)"
   profile: "list(raw|normalize_only|acoustic_only|fuzzy_only|inventory_only|full|legacy_full)"

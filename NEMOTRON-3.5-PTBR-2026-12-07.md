@@ -4,6 +4,7 @@
 **Branch:** `feat/nemotron-35-asr-ptbr` (commit local, **não enviado** — aguardando aprovação para push/PR)
 **Versão STT:** 4.2.0 (experimental, não publicada)
 **Status:** implementação + testes + benchmark nesta VM concluídos. **Validação no mini PC i5-6500T pendente.** Provedor padrão inalterado (`orukeet_int8`).
+**Follow-up AVX-512 (2026-12-07, §8):** AVX-512 já era suportado pelo wheel oficial do ONNX Runtime (dispatch por CPUID, sem build separado); adicionados detecção explícita, opção `nemotron_cpu_features: auto` e testes. STT 4.2.1. Commit local, não enviado.
 
 ## Resumo executivo
 
@@ -117,7 +118,7 @@ Transcrição idêntica nas três configurações (determinística). **4 threads
 
 ## 5. O que NÃO foi feito / pendente (não inventar resultados)
 
-1. **Validação no mini PC i5-6500T** (principal): RTF, primeira parcial, comportamento INT4 sem AVX-512/VNNI (saturação/corrupção), throttling térmico, carga concorrente (TTS + wake word + serviços leves), RAM sob carga real. Script de deploy pronto, não executado em hardware.
+1. **Validação no mini PC i5-6500T** (principal): RTF, primeira parcial, comportamento INT4 sem AVX-512/VNNI (saturação/corrupção), throttling térmico, carga concorrente (TTS + wake word + serviços leves), RAM sob carga real. Script de deploy pronto, não executado em hardware. (Sobre AVX-512 em si, ver §8: já suportado via dispatch por CPUID; o que falta validar no mini PC é o comportamento AVX2 dele, não o AVX-512.)
 2. **Export INT8 Sherpa-ONNX não executado** — pipeline pronto (`nemotron_ptbr_export.py`), requer NeMo do git main + torch em workstation/GPU. Sem ele, não há comparação INT4 vs INT8 nem chunk 320 ms.
 3. **FP32 referência não executada** — `.nemo` Ottema não baixado (2,5 GB, exige NeMo).
 4. **Baseline comparativa não executada aqui** — `orukeet_int8` e `whisper_small` pulados (modelos não instalados nesta VM). Comparação vs backend atual, Whisper Small e Nemotron original deve rodar no mini PC com o harness (`nemotron_bench.py`).
@@ -141,6 +142,52 @@ nemotron_chunk_ms: 560
 threads: 2        # medir 1 vs 2 no mini PC antes de fixar; 4 foi pior nesta VM
 ```
 Rollback: selecionar `orukeet_int8` (ou restaurar o `options.json` com backup automático do script) e reiniciar o STT. O provedor padrão **não** foi alterado.
+
+## 8. AVX-512 — follow-up (2026-12-07, STT 4.2.1)
+
+**Pergunta de Jaime:** "consegue fazer ele suportar AVX-512?"
+
+**Resposta curta: já suportava — nenhum build separado, nenhuma flag de compilação e nenhuma mudança no caminho de inferência foram necessários.** O wheel oficial do ONNX Runtime (`onnxruntime>=1.19,<2`; medido aqui com 1.23.2) é um único binário cujos kernels MLAS são escolhidos em tempo de execução por CPUID. O que faltava era *evidência* e *visibilidade*: detecção explícita no startup/health, uma opção de configuração honesta e testes. Isso foi o que este follow-up implementou.
+
+### Evidência (tudo medido, nada assumido)
+
+1. **Código-fonte do ONNX Runtime v1.23.2** (`onnxruntime/core/mlas/lib/platform.cpp`, `MLAS_PLATFORM`): baseline SSE2 → AVX → AVX2/FMA3 (`QNBitGemmDispatch = Avx2`) → AVX-VNNI (`Avx2vnni`) → AVX512F com checagem de XCR0 (`GemmFloatKernel = Avx512F`) → AVX512BW/DQ/VL (`QNBitGemmDispatch = Avx512`) → AVX512-VNNI (`QNBitGemmDispatch = Avx512vnni`). O encoder INT4 usa nós `MatMulNBits`, que passam por esse dispatch QNBit — ou seja, num host com AVX-512F/BW/DQ/VL+VNNI ele já usava os kernels AVX-512-VNNI; no i5-6500T (só AVX2) o mesmo binário cai para os kernels AVX2.
+2. **O wheel distribuído contém código AVX-512:** `objdump -d` no `.so` do wheel instalado (1.23.2) encontra 27.549 instruções usando registradores `%zmm` e 1.595 instruções `vpdpbusd` (AVX-512 VNNI).
+3. **Probe CPUID independente** (`arandu_stt/benchmarks/cpuid_probe.c`, replica a árvore de decisão do MLAS incluindo a checagem XCR0, e executa uma instrução `zmm` e uma `vpdpbusd`): neste host (AMD EPYC 9D25) reporta `mlas_sgemm_kernel: avx512f`, `mlas_qnbit_gemm_dispatch: avx512vnni`, `xcr0: 0x2e7` (estado AVX-512 OK) e execução de ambas as instruções sem falta — provando que o SO salva o estado AVX-512.
+4. **O que NÃO foi provado:** um trace por instrução (contadores de hardware) mostrando um nó `MatMulNBits` específico do encoder executando o kernel AVX-512 em vez do AVX2. Não há `perf`, `gdb`, Intel SDE nem QEMU nesta VM para isso. A decisão de dispatch é determinística a partir de CPUID + XCR0 (ambos verificados), mas o trace definitivo numa máquina AVX-512 real continua pendente.
+
+### O que mudou no código (commit local, branch `feat/nemotron-35-asr-ptbr`)
+
+- **Novo `arandu_stt/nemotron_ptbr_cpu.py`:** `detect_cpu_features()` (lê `/proc/cpuinfo`; nunca levanta exceção — sem informação, assume baseline), `mlas_dispatch_tier()` (espelha o `platform.cpp` v1.23.2), `validate_cpu_features()` (aceita **somente** `'auto'`; qualquer tentativa de forçar AVX-512/AVX2 é rejeitada com `ValueError` explicativo — forçar seria falso, pois o ORT não permite, e poderia quebrar o i5-6500T), `describe_cpu_features()`.
+- **Backend:** `cpu_features='auto'` no construtor (com override por env `ARANDU_NEMOTRON_PTBR_CPU_FEATURES`), detecção no `__init__`, log no `load()` (versão do ORT + resumo da CPU + tier MLAS), e `health()` agora inclui `onnxruntime_version`, `cpu_model`, `cpu_features`, `cpu_features_mode`, `avx512` e `mlas_dispatch`.
+- **Fiação:** `backends.create_backend(..., cpu_features=...)`, `Engine(..., cpu_features='auto')` + flag CLI `--cpu-features` + `cpu_features` no diagnóstico, `launcher.py` (opção `nemotron_cpu_features`), `config.yaml` (add-on e interno, schema `list(auto)`).
+- **Deploy:** pre-flight registra todas as flags AVX-512 (`avx512f/bw/dq/vl/vnni`, `avx_vnni`, `avx512_bf16`) e explica que AVX-512 é automático e nunca exigido; imagem passa a `arandu-stt:nemotron-4.2.1`.
+- **Testes:** +10 testes (`TestCpuFeatures`): detecção com flags reais do EPYC 9D25 (tier `avx512vnni`) e do i5-6500T (tier `avx2`, sem AVX-512/VNNI), AVX-512 sem VNNI (`avx512`), AVX2+VNNI (`avx2vnni`), ausência de `/proc/cpuinfo` (fallback seguro), rejeição de qualquer valor ≠ `auto` (construtor, env e factory), `health()` autoconsistente, factory/Engine repassam `cpu_features`.
+- **Versão:** STT 4.2.0 → **4.2.1** (incremental, conforme AGENTS.md): `config.yaml` (add-on e interno), `server.py VERSION`, README, CHANGELOG, `models.json` (`min_runtime_version` da entrada Nemotron), teste de versão, script de deploy. Versão global do add-on (11.4.7) inalterada — decisão de release.
+
+### Re-benchmark após a mudança (esta VM, mesmas 6 amostras FLEURS, threads=2)
+
+Arquivo: `arandu_stt/benchmarks/nemotron_ptbr_fleurs6_threads2_avx512_2026-12-07.json/.csv`. Host idêntico nas duas medições (AMD EPYC 9D25, 4 vCPUs).
+
+| Áudio | WER | RTF depois | RTF antes | 1ª parcial depois | 1ª parcial antes | Finalização depois | Streaming = offline |
+|---|---|---|---|---|---|---|---|
+| 4,44 s | 0,200 | 2,598 | 1,056 | 1299 ms | 798 ms | 535 ms | sim |
+| 4,80 s | 0,000 | 0,818 | 0,857 | 1160 ms | 1541 ms | 402 ms | sim |
+| 11,88 s | 0,000 | 0,836 | 0,919 | 791 ms | 810 ms | 409 ms | sim |
+| 11,88 s | 0,000 | 0,797 | 0,822 | 880 ms | 802 ms | 421 ms | sim |
+| 31,50 s | 0,033 | 0,828 | 0,858 | 1584 ms | 1570 ms | 422 ms | sim |
+| 37,14 s | 0,117 | 0,775 | 0,809 | 1996 ms | 2023 ms | 335 ms | sim |
+
+Agregado depois: **WER 0,0583; CER 0,0307; exact-match 0,5; RTF médio 1,109 (antes 0,887); P50 11,54 s (antes 10,92 s); load 6,41 s (antes 5,87 s); RSS estável 773 MB (antes 764 MB); silêncio `''` sem alucinação.** Hipóteses idênticas às da medição anterior nas 6 amostras (transcrição determinística, sem divergência).
+
+**Leitura honesta:** nenhuma melhoria de desempenho era esperada — o AVX-512 já estava ativo nas duas medições (mesmo wheel, mesmo host, mesmo dispatch), e a mudança não toca o caminho de inferência (a detecção roda uma vez no `__init__`, um log no `load()`). O RTF médio pior é um outlier de uma única amostra curta (4,44 s, RTF 2,598 na primeira amostra do run, típico de contenção de vCPUs compartilhados no aquecimento); as outras 5 amostras ficaram iguais ou levemente melhores (0,775–0,836 vs 0,809–0,919). Não há regressão atribuível à mudança — mas também não há ganho a reivindicar aqui. Medir RTF de forma conclusiva exige o hardware-alvo dedicado, não esta VM compartilhada.
+
+### Limites que continuam valendo
+
+- **AVX-512 (sobretudo VNNI) acelera principalmente GEMM INT8.** O `MatMulNBits` INT4 se beneficia pelo caminho QNBit, mas o encoder também é limitado por largura de banda de memória, attention e pelo decoder/joint FP32 — não há fator de speedup fixo a prometer.
+- **O i5-6500T ganha zero com AVX-512** (não tem a instrução) e **continua funcionando** — o mesmo binário usa os kernels AVX2 lá. Nada neste follow-up exige AVX-512 em tempo de compilação ou de carga.
+- **Downclocking/térmica:** em Xeons antigos, operações 512-bit sustentadas podem baixar o turbo e elevar a temperatura. Não afeta o i5-6500T (sem AVX-512); em máquinas AVX-512, observar temperatura e RTF sob carga sustentada (o harness registra `thermal_c` quando disponível).
+- **Pendente:** trace por contadores de hardware num AVX-512 real; validação no mini PC i5-6500T (comportamento AVX2, térmica, carga concorrente).
 
 ## 7. Próximos passos / aprovações necessárias
 

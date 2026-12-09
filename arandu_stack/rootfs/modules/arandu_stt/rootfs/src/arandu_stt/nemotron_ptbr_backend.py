@@ -30,6 +30,15 @@ Contract (validated against the published artifacts, revision
 Language is permanently locked to pt-BR (``lang_id`` 12). Any other language,
 ``auto`` or translation request raises :class:`ValueError`.
 
+AVX-512: supported automatically, not optionally. The official ONNX Runtime
+wheel dispatches MLAS kernels by CPUID at runtime (see
+``nemotron_ptbr_cpu.py``): AVX-512F/BW/DQ/VL + VNNI hosts use the AVX-512
+QNBit GEMM for the INT4 ``MatMulNBits`` encoder, AVX2-only hosts (the
+i5-6500T) use the AVX2 kernels from the same binary. ``cpu_features``
+accepts only ``'auto'`` — AVX-512 cannot be forced, and must never be
+required at load time. Detection is logged at load and exposed in
+:meth:`NemotronPtbrBackend.health`.
+
 Genuine cache-aware streaming: encoder cache and RNNT decoder state persist
 across chunks within one utterance and reset between utterances; the model
 stays resident (``RESIDENT`` policy in the Wyoming server) and is warmed up
@@ -38,6 +47,7 @@ once at load. No model reload between requests.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import logging
 import os
 from pathlib import Path
 import threading
@@ -46,6 +56,14 @@ from typing import Any
 
 import numpy as np
 
+from nemotron_ptbr_cpu import (
+    describe_cpu_features,
+    detect_cpu_features,
+    has_avx512,
+    mlas_dispatch_tier,
+    read_cpu_model,
+    validate_cpu_features,
+)
 from nemotron_ptbr_features import (
     CACHE_FRAMES,
     ENC_IN_FRAMES,
@@ -160,9 +178,22 @@ class NemotronPtbrBackend:
         chunk_ms: int = DEFAULT_CHUNK_MS,
         language: str | None = None,
         memory_limit_mb: int | None = DEFAULT_MEMORY_LIMIT_MB,
+        cpu_features: str | None = None,
     ):
         self.model_dir = Path(model_dir)
         self.threads = max(1, min(4, int(threads)))
+        # AVX-512: only 'auto' exists. ONNX Runtime's MLAS dispatches
+        # AVX2/AVX-512 by CPUID at runtime (see nemotron_ptbr_cpu.py); there
+        # is no switch to force AVX-512, and a forced tier would break the
+        # AVX2-only i5-6500T. Env override mirrors the chunk_ms pattern.
+        env_cpu_features = os.environ.get('ARANDU_NEMOTRON_PTBR_CPU_FEATURES')
+        self.cpu_features_mode = validate_cpu_features(
+            env_cpu_features if env_cpu_features is not None else cpu_features
+        )
+        self.cpu_features = detect_cpu_features()
+        self.cpu_model = read_cpu_model()
+        self.mlas_dispatch = mlas_dispatch_tier(self.cpu_features)
+        self.onnxruntime_version: str | None = None
         chunk = int(os.environ.get('ARANDU_NEMOTRON_PTBR_CHUNK_MS', chunk_ms or DEFAULT_CHUNK_MS))
         if chunk not in SUPPORTED_CHUNK_MS:
             raise ValueError(
@@ -212,6 +243,12 @@ class NemotronPtbrBackend:
                 f'ONNX Runtime indisponível para Nemotron PT-BR: {exc}', stage='load'
             ) from exc
         self._vocab = self._load_vocab()
+        self.onnxruntime_version = getattr(ort, '__version__', None)
+        logging.getLogger(__name__).info(
+            'Nemotron PT-BR: ONNX Runtime %s | %s',
+            self.onnxruntime_version,
+            describe_cpu_features(self.cpu_features, self.cpu_model),
+        )
         options = ort.SessionOptions()
         options.intra_op_num_threads = self.threads
         options.inter_op_num_threads = 1
@@ -459,6 +496,12 @@ class NemotronPtbrBackend:
             'chunk_ms': self.chunk_ms,
             'streaming': 'cache_aware',
             'runtime': 'onnxruntime-cpu',
+            'onnxruntime_version': self.onnxruntime_version,
+            'cpu_model': self.cpu_model,
+            'cpu_features': dict(self.cpu_features),
+            'cpu_features_mode': self.cpu_features_mode,
+            'avx512': has_avx512(self.cpu_features),
+            'mlas_dispatch': dict(self.mlas_dispatch),
             'threads': self.threads,
             'load_ms': round(self.load_ms, 3),
             'warmup_ms': round(self.warmup_ms, 3),

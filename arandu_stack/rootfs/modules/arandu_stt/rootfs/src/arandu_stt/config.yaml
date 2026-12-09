@@ -1,5 +1,5 @@
 name: Arandu STT
-version: "4.2.0"
+version: "4.2.1"
 slug: arandu_stt
 description: STT PT-BR local com dez modelos: FastConformer, Whisper, Parakeet, Orukeet, Nemotron PT-BR INT4 (experimental) e Granite, correção contextual e Wyoming
 arch:
@@ -26,6 +26,7 @@ options:
   model_variant: adapted
   threads: 2
   nemotron_chunk_ms: 560
+  nemotron_cpu_features: auto
   padding_ms: 0
   profile: full
   debug_text: false
@@ -42,6 +43,7 @@ schema:
   model_variant: "list(adapted|original)"
   threads: "int(1,4)"
   nemotron_chunk_ms: "int(80,1120)"
+  nemotron_cpu_features: "list(auto)"
   padding_ms: "list(0|100|200|300)"
   profile: "list(raw|normalize_only|acoustic_only|fuzzy_only|inventory_only|full|legacy_full)"
   debug_text: bool

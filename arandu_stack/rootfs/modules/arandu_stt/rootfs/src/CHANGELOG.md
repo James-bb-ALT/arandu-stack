@@ -1,3 +1,7 @@
+# 4.2.1 — 2026-12-07 (experimental, não publicado)
+
+- AVX-512 no Nemotron PT-BR INT4: já suportado pelo wheel oficial do ONNX Runtime (1.23.2) — os kernels MLAS são escolhidos por CPUID em tempo de execução (SGEMM AVX-512F; MatMulNBits/QNBit AVX-512-VNNI quando presente), sem build separado e sem opção de forçar. Novo: detecção explícita de instruções da CPU no startup/health (`nemotron_ptbr_cpu.py`: AVX/AVX2/FMA/VNNI/AVX-512F/BW/DQ/VL/VNNI/BF16 + tier MLAS esperado), opção `nemotron_cpu_features: auto` (somente `auto`; qualquer outro valor é rejeitado), pre-flight do deploy registra todas as flags AVX-512 (nunca exige), e 10 testes novos de detecção/fallback AVX2 (i5-6500T). Nenhuma mudança no caminho de inferência; provedor padrão inalterado. Verificado nesta VM (EPYC 9D25): probe CPUID replica a decisão MLAS (`avx512vnni`) e executa `zmm`/`vpdpbusd`; re-benchmark FLEURS 6 amostras threads=2 após a mudança — ver `NEMOTRON-3.5-PTBR-2026-12-07.md` §8.
+
 # 4.2.0 — 2026-12-07 (experimental, não publicado)
 
 - Adiciona Nemotron 3.5 ASR PT-BR INT4 (Ottema) como backend STT opcional e experimental: ONNX Runtime CPU, streaming cache-aware genuíno (chunk 560 ms), idioma travado em pt-BR (lang_id 12), modelo residente com warm-up. Pesos pinados (revisão `ba78e80`), SHA-256 verificado, sem NeMo/GPU e sem rede durante a inferência.

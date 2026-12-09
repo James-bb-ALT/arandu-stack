@@ -9,7 +9,9 @@
 #
 # O que o script faz:
 #   1. Pre-flight: SO, CPU (AVX2 obrigatório; AVX-512/VNNI ausente é esperado
-#      no i5-6500T), RAM, disco, Docker.
+#      no i5-6500T — e inofensivo: o ONNX Runtime usa AVX-512
+#      automaticamente quando presente e AVX2 caso contrário, sem nenhuma
+#      opção de forçar; ver nemotron_ptbr_cpu.py), RAM, disco, Docker.
 #   2. Build da imagem STT a partir do Dockerfile do módulo (sem o venv NeMo,
 #      desnecessário para o backend INT4 — só ONNX Runtime).
 #   3. Download + verificação do modelo Ottema (revisão pinada + SHA-256)
@@ -27,7 +29,7 @@ set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 STT_DIR="$REPO_ROOT/arandu_stack/rootfs/modules/arandu_stt"
-IMAGE="arandu-stt:nemotron-4.2.0"
+IMAGE="arandu-stt:nemotron-4.2.1"
 PREV_IMAGE="arandu-stt:previous"
 CONTAINER="arandu-stt-nemotron"
 DATA_DIR="${ARANDU_DATA_DIR:-/var/lib/arandu-stt}"
@@ -65,8 +67,17 @@ preflight() {
   CPU_MODEL="$(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2 | xargs)"
   log "CPU: $CPU_MODEL"
   grep -q avx2 /proc/cpuinfo || die "CPU sem AVX2 — o backend Nemotron INT4 exige AVX2"
-  if grep -q avx512f /proc/cpuinfo; then log "AVX-512 presente (não é o i5-6500T alvo)"; else log "Sem AVX-512 (esperado no i5-6500T)"; fi
-  if grep -qE 'avx_vnni|avx512_vnni' /proc/cpuinfo; then log "VNNI presente"; else log "Sem VNNI (esperado no i5-6500T)"; fi
+  # AVX-512 é usado automaticamente pelo ONNX Runtime (MLAS, dispatch por
+  # CPUID) quando presente; nunca é exigido. No i5-6500T a ausência é
+  # esperada e o mesmo binário usa os kernels AVX2.
+  for flag in avx512f avx512bw avx512dq avx512vl avx512_vnni avx_vnni avx512_bf16; do
+    if grep -q "$flag" /proc/cpuinfo; then log "CPU: $flag presente"; else log "CPU: sem $flag"; fi
+  done
+  if grep -q avx512f /proc/cpuinfo; then
+    log "AVX-512 presente (não é o i5-6500T alvo) — o ONNX Runtime usará os kernels AVX-512 automaticamente"
+  else
+    log "Sem AVX-512 (esperado no i5-6500T) — o ONNX Runtime usará os kernels AVX2"
+  fi
   NPROC="$(nproc)"
   log "Núcleos: $NPROC (threads de inferência: $THREADS)"
   MEM_MB="$(awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo)"
@@ -91,7 +102,7 @@ build_image() {
     run docker tag "$IMAGE" "$PREV_IMAGE"
     log "Imagem anterior preservada como $PREV_IMAGE"
   fi
-  run docker build --build-arg ENABLE_NEMOTRON_RUNTIME=0 --build-arg BUILD_VERSION=4.2.0 \
+  run docker build --build-arg ENABLE_NEMOTRON_RUNTIME=0 --build-arg BUILD_VERSION=4.2.1 \
     -t "$IMAGE" -f "$STT_DIR/Dockerfile" "$STT_DIR"
 }
 

@@ -16,6 +16,7 @@
     "teve": "TV",
     "imperatura": "temperatura",
     "inperatura": "temperatura",
+    "temperatua": "temperatura",
     "ligua": "liga",
     "desligua": "desliga",
     "lampada": "lâmpada",
@@ -23,7 +24,8 @@
     "ventadores": "ventiladores",
     "ventuladores": "ventiladores",
     "ontulador": "ventilador",
-    "vigili": "liga"
+    "vigili": "liga",
+    "cancel": "cancela"
   },
   "action_fragments": {
     "destib": "desliga",

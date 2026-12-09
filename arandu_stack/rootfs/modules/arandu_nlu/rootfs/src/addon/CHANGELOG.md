@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.2
+
+- Cancela a execução em curso quando "cancela"/"cancelar" aparece em qualquer posição da transcrição (antes só funcionava sozinho ou no fim da frase); "cancel" (forma do ASR) também cancela. Cancelamentos com escopo ("cancela o timer/alarme") continuam na gramática NLU, e "abre/fecha a cancela" (portão) e "não cancela" (negação) não disparam o cancelamento global.
+- Cancelar agora fala "Cancelado." (antes era mudo); quando a parada da reprodução é tentada e falha, fala "Não consegui parar a reprodução.".
+- Validação em Home Assistant real pendente. Detalhes em `STT-CANCEL-FEEDBACK-2026-12-08.md` na raiz do repositório.
+
 ## 0.6.5
 
 - Preserva nomes em timers naturais (`timer para pizza de 15 minutos`, incluindo nomes compostos).

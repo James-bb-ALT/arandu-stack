@@ -5,17 +5,59 @@ from .contextual_protocol import normalize
 
 _CANCEL = ('cancela', 'cancela isso', 'cancelar', 'para', 'pare', 'deixa pra la',
            'deixa para la', 'esquece', 'nada', 'nao faz nada', 'nao faca nada')
+# Verbos que cancelam a execução em curso assim que aparecem na transcrição,
+# mesmo no meio da frase (ex.: a TV está tocando e o usuário diz "cancela"
+# no meio de outras palavras). "cancel" é a forma que o ASR às vezes emite
+# em vez de "cancela"/"cancelar" (o corretor STT também a normaliza).
+_MID_CANCEL = ('cancela', 'cancelar', 'cancel')
+# "para"/"pare" continuam só no fim da frase: "para" no meio costuma ser
+# preposição ("liga a luz para mim") e "para o timer" é um cancelamento
+# com escopo (do timer), não um cancelamento global.
+# Substantivos que dão escopo a "cancela": "cancela o timer" cancela o
+# timer (gramática NLU), não a execução em curso.
+_SCOPED_CANCEL_TARGETS = frozenset({
+    'timer', 'temporizador', 'alarme', 'despertador', 'lembrete', 'limpeza',
+    'agendamento', 'aviso', 'rotina',
+})
+_ARTICLES = frozenset({'o', 'a', 'os', 'as', 'um', 'uma', 'esse', 'essa', 'este', 'esta'})
+_NEGATIONS = frozenset({'nao', 'nunca', 'jamais'})
+# "abre/fecha a cancela": "cancela" é o portão (substantivo), não o verbo.
+_GATE_VERBS = frozenset({'abre', 'abrir', 'fecha', 'fechar'})
+
+
+def cancellation(text):
+    text = normalize(text)
+    if text in _CANCEL:
+        return True
+    tokens = text.split(' ')
+    for i, token in enumerate(tokens):
+        if token not in _MID_CANCEL:
+            continue
+        # "não cancela" é negação ("não cancele"), não um pedido de cancelamento.
+        if i and tokens[i - 1] in _NEGATIONS:
+            continue
+        # "abre/fecha a cancela": a cancela (portão) é o alvo do comando.
+        if i >= 2 and tokens[i - 1] == 'a' and tokens[i - 2] in _GATE_VERBS:
+            continue
+        # "cancela o timer/alarme/...": cancelamento com escopo, resolvido
+        # pela gramática NLU em vez de abortar a execução em curso.
+        j = i + 1
+        while j < len(tokens) and tokens[j] in _ARTICLES:
+            j += 1
+        if j < len(tokens) and tokens[j] in _SCOPED_CANCEL_TARGETS:
+            continue
+        return True
+    # "cancela isso" não entra aqui: o token "cancela" já é detectado acima,
+    # com as proteções de negação, portão e escopo. Sem isso, "não cancela
+    # isso" cancelaria pelo sufixo, furando a proteção de negação.
+    return any(text.endswith(' ' + phrase) for phrase in _CANCEL
+               if phrase not in _MID_CANCEL and phrase != 'cancela isso')
 _DIGITS = dict(zip(('zero', 'um', 'dois', 'tres', 'quatro', 'cinco', 'seis', 'sete',
                    'oito', 'nove', 'dez'), range(11)))
 _DIGITS.update(uma=1, duas=2, onze=11, doze=12, treze=13, quatorze=14, catorze=14,
                quinze=15, dezesseis=16, dezessete=17, dezoito=18, dezenove=19,
                vinte=20, trinta=30, quarenta=40, cinquenta=50, sessenta=60,
                setenta=70, oitenta=80, noventa=90, cem=100)
-
-
-def cancellation(text):
-    text = normalize(text)
-    return any(text == phrase or text.endswith(' ' + phrase) for phrase in _CANCEL)
 
 
 def volume(text):

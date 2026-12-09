@@ -38,7 +38,7 @@ def ensure_silero_vad(dest_dir: Path, *, allow_download: bool = False) -> Path:
         raise FileNotFoundError('Silero VAD ONNX v6.2 não instalado em ' + str(target))
     with tempfile.NamedTemporaryFile(dir=dest_dir, suffix='.download', delete=False) as tmp:
         tmp_path = Path(tmp.name)
-        req = urllib.request.Request(SILERO_VAD_URL, headers={'User-Agent': 'Arandu-STT/4.1.0'})
+        req = urllib.request.Request(SILERO_VAD_URL, headers={'User-Agent': 'Arandu-STT/4.1.1'})
         with urllib.request.urlopen(req, timeout=30) as resp:
             while chunk := resp.read(262144):
                 tmp.write(chunk)

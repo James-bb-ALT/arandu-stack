@@ -20,6 +20,12 @@ class TestPublicResolver(unittest.TestCase):
         self.assertIn('ventilador', self.full('desligua o ventulador').casefold())
         self.assertIn('luz do quarto', self.full('liga nos de quarto').casefold())
 
+    def test_cancel_english_loanword_becomes_cancela(self):
+        # Tarefa painel #4 (2026-12-08): o ASR às vezes emite "cancel" em
+        # vez de "cancela"/"cancelar"; o corretor normaliza para "cancela".
+        self.assertEqual(self.full('cancel'), 'cancela')
+        self.assertIn('cancela', self.full('a tv ta tocando e cancel'))
+
     def test_lava_lamp_and_dedup(self):
         self.assertEqual(self.full('liga lava lemp').casefold(), 'liga Lava Lamp'.casefold())
         self.assertEqual(self.full('desliga Lava Lamp lava lpe').casefold(), 'desliga Lava Lamp'.casefold())

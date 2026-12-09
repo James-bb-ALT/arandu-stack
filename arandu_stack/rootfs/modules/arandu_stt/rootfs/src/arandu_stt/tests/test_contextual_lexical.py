@@ -233,6 +233,26 @@ class TestContextualLexical(unittest.TestCase):
         self.assertEqual(result['text'], 'liga xyzqvv')
         self.assertFalse(result['all_tokens_allowed'])
 
+    def test_open_policy_corrects_known_asr_confusions(self):
+        # Tarefa painel #4 (2026-12-08): em produção o vocabulário é aberto
+        # (config/lexical.json) e o ASR às vezes emite "cancel" em vez de
+        # "cancela". Antes, o desvio de OOV descartava todos os candidatos
+        # e nenhuma confusão curada de asr_confusions.json era aplicada no
+        # modo aberto — nem "cancel", nem "ventulador"/"temperatua".
+        resolver = ContextualResolver(HERE/'tests/fixture_inventory.json', HERE/'resources',
+                                      config_path=HERE/'config/lexical.json')
+        self.assertFalse(resolver.config['closed_vocabulary'])
+        for raw, expected in (
+                ('cancel', 'cancela'),
+                ('a tv ta tocando e cancel', 'a tv tá tocando e cancela'),
+                ('liga o ventulador e cancel', 'liga o ventilador e cancela'),
+                ('liga o ventulador do escritorio', 'liga o ventilador do escritório'),
+                ('qual a temperatua do quarto', 'qual a temperatura do quarto')):
+            with self.subTest(raw=raw):
+                self.assertEqual(resolver.apply(raw)['text'], expected)
+        # Palavras desconhecidas sem confusão curada continuam preservadas.
+        self.assertEqual(resolver.apply('liga xyzqvv')['text'], 'liga xyzqvv')
+
     def test_atomic_refresh_and_failed_build(self):
         resolver = ContextualResolver(HERE/'tests/fixture_inventory.json', HERE/'resources')
         errors = []

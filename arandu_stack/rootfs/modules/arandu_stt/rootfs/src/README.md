@@ -1,4 +1,4 @@
-# STT 4.1.0 — nove opções locais
+# STT 4.1.1 — nove opções locais
 
 FastConformer original/adaptado e Whisper Tiny/Base/Small são preservados. Novos IDs: `parakeet_ptbr_30s` FP32, `parakeet_ptbr_30s_int8` INT8, `parakeet_tagarela`, `orukeet_int8`, `granite_turboctc_q4`. CPU, duas threads por padrão, carga offline após instalação individual verificada. Sem pesos ou Torch no ambiente STT.
 

@@ -1,3 +1,10 @@
+# 11.4.8 — Correções pro STT e feedback de cancelamento (2026-12-08)
+
+- **Cancelamento no meio da frase (`voice_controls.py`):** "cancela"/"cancelar" (e "cancel", forma do ASR) em qualquer posição da transcrição cancela a execução em curso; antes só funcionava sozinho ou no fim da frase. Cancelamentos com escopo ("cancela o timer/alarme") continuam na gramática NLU; "abre/fecha a cancela" (portão) e "não cancela" (negação) não disparam o cancelamento global.
+- **Feedback falado ao cancelar (`contextual_runtime.py`):** o cancelamento agora responde "Cancelado." (antes era mudo — a reprodução parava e nada era dito). Quando a parada da reprodução é tentada e falha, responde "Não consegui parar a reprodução.".
+- **Corretor STT (`decoder.py`, `asr_confusions.json`):** "cancel" → "cancela"; a isenção de aliases no vocabulário aberto restaura ainda as correções curadas ("ventulador", "temperatua") em produção.
+- **Versões:** NLU `0.7.2`, STT `4.1.1`, integração `11.4.8` (manifesto). Validação no Home Assistant real pendente. Detalhes em `STT-CANCEL-FEEDBACK-2026-12-08.md`.
+
 # 11.4.7 — AEC WebRTC sem far-end no Wyoming STT (`audio_processor.py`) (2026-11-16)
 
 - **Correção de `ValueError: far is required when echo_cancellation is enabled` (`audio_processor.py`):** Quando `echo_cancellation=True` está habilitado nas configurações mas o fluxo Wyoming não fornece referência acústica `far_end_pcm`, o `AudioProcessor` nativo passa a operar com `echo_cancellation=False` (mantendo HPF/NS/AGC ativos e `aec_active=False` no diagnóstico) e só ativa AEC nativo quando `far_end_pcm` está presente, inclusive preenchendo `far` zerado no `flush()`.

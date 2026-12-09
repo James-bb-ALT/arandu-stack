@@ -1,5 +1,5 @@
 name: Arandu STT
-version: "4.1.0"
+version: "4.1.1"
 slug: arandu_stt
 description: "STT PT-BR com nove opções, Parakeet TDT FP32/INT8, correção contextual e Wyoming"
 arch:

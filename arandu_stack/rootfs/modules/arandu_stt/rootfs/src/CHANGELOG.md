@@ -1,3 +1,8 @@
+# 4.1.1 — 2026-12-08
+
+- Corrige "cancel" → "cancela" no corretor lexical: confusão curada em `asr_confusions.json` (palavra inglesa que o ASR emite em vez de "cancela") e isenção de aliases no desvio de vocabulário aberto do decodificador — antes nenhuma correção de palavra curada funcionava em produção (`closed_vocabulary: false`), nem "ventulador"/"temperatua".
+- Validação no Home Assistant real pendente. Detalhes em `STT-CANCEL-FEEDBACK-2026-12-08.md` na raiz do repositório.
+
 # 4.1.0 — 2026-11-27
 
 - Adiciona Parakeet TDT V3 pt-BR INT8 com pesos pinados, instalação verificada, carga residente e seleção no AI Lab e configurações.

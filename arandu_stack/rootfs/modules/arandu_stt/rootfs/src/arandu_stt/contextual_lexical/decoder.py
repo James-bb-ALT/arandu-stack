@@ -49,7 +49,15 @@ class Decoder:
         for item, compound in merged:
             keys = (compound,) if compound else self.index.lookup(item.original)
             if not self.config['closed_vocabulary'] and not self.vocabulary.allowed(item.original) and not compound:
-                keys = (norm(item.original),)
+                # Vocabulário aberto preserva palavras desconhecidas (nomes,
+                # fala livre) em vez de forçá-las a um termo do vocabulário.
+                # Exceção: confusões conhecidas do ASR (asr_confusions.json).
+                # Sem ela, nenhuma correção de palavra funcionava no modo
+                # aberto — "cancel" ficava "cancel" em vez de "cancela", e o
+                # mesmo valia para "ventulador"/"temperatua". O alias já vem
+                # como candidato do índice; aqui só não o descartamos.
+                if norm(item.original) not in self.index.aliases:
+                    keys = (norm(item.original),)
             if not keys:
                 raise LexicalError('no_candidates', 'Não há candidatos no vocabulário permitido')
             all_candidates.append(keys)

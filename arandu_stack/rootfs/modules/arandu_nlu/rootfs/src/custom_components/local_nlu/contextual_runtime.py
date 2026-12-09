@@ -388,8 +388,18 @@ class ContextualRuntime:
                     playback_stopped = True
                 except Exception:
                     _LOGGER.warning('ARANDU satellite output stop failed; dialogue cancelled')
-            # Do not start another spoken answer after stopping playback.
-            return RuntimeResult(code='cancelled', response_text='', conversation_id=getattr(user_input, 'conversation_id', None),
+            # A resposta falada é o que confirma o cancelamento ao usuário e
+            # encerra o turno normalmente, devolvendo o satélite à escuta da
+            # palavra de ativação. Sem ela o cancelamento era mudo: a
+            # reprodução parava e nada era dito. A fala é a resposta do
+            # pipeline, depois da parada, e não reinicia a reprodução.
+            # Quando a parada foi tentada e falhou, diz isso em vez de
+            # "Cancelado.": o usuário ouviria silêncio enquanto a música
+            # continua tocando.
+            stop_failed = target is not None and not playback_stopped
+            return RuntimeResult(code='cancelled',
+                                 response_text='Não consegui parar a reprodução.' if stop_failed else 'Cancelado.',
+                                 conversation_id=getattr(user_input, 'conversation_id', None),
                                  reason='satellite_playback_stopped' if playback_stopped else 'satellite_playback_stop_unavailable')
         except (IdentityError, ExecutionError, CatalogError, CapabilityError) as exc:
             return self.result('denied', user_input, reason=getattr(exc, 'reason', 'permission_denied'))

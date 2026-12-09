@@ -30,6 +30,21 @@ jobs:
           test -f arandu_stack/rootfs/modules/arandu_stt/rootfs/src/arandu_stt/requirements-phonon.txt
           test -f arandu_stack/rootfs/modules/arandu_stt/rootfs/src/arandu_stt/requirements-nemotron.txt
 
+  nlu-cargo-lock:
+    name: Job 1b — NLU Cargo.lock (standalone Docker layout)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify standalone engine Cargo.lock matches engine Cargo.toml
+        run: |
+          if rustup toolchain install 1.98.0 --profile minimal --no-self-update >/dev/null 2>&1; then
+            rustup default 1.98.0
+          fi
+          cargo --version
+          rm -rf /tmp/nlu-standalone
+          cp -R arandu_stack/rootfs/modules/arandu_nlu/rootfs/src/addon /tmp/nlu-standalone
+          cargo metadata --manifest-path /tmp/nlu-standalone/engine/Cargo.toml --locked --offline --format-version 1 > /dev/null
+
   unit-tests:
     name: Job 2 — Unit & Security Tests
     needs: static-and-dependencies
@@ -87,7 +102,7 @@ jobs:
 
   docker-build:
     name: Job 3 — Docker Build (Production Dockerfile)
-    needs: [unit-tests, ai-lab-browser-e2e]
+    needs: [unit-tests, ai-lab-browser-e2e, nlu-cargo-lock]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -121,7 +136,7 @@ jobs:
 
   release-gate:
     name: Job 5 — Release Gate
-    needs: [static-and-dependencies, unit-tests, ai-lab-browser-e2e, docker-build, runtime-smoke]
+    needs: [static-and-dependencies, nlu-cargo-lock, unit-tests, ai-lab-browser-e2e, docker-build, runtime-smoke]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -131,9 +146,10 @@ jobs:
           echo "Commit SHA: ${{ github.sha }}"
           echo "Python: 3.12 (container)"
           grep '^version:' arandu_stack/config.yaml
-          echo "Jobs: static=${{ needs.static-and-dependencies.result }} unit=${{ needs.unit-tests.result }} browser_e2e=${{ needs.ai-lab-browser-e2e.result }} build=${{ needs.docker-build.result }} smoke=${{ needs.runtime-smoke.result }}"
+          echo "Jobs: static=${{ needs.static-and-dependencies.result }} nlu_lock=${{ needs.nlu-cargo-lock.result }} unit=${{ needs.unit-tests.result }} browser_e2e=${{ needs.ai-lab-browser-e2e.result }} build=${{ needs.docker-build.result }} smoke=${{ needs.runtime-smoke.result }}"
           echo "Note: Real audio PT-BR benchmarks and physical HAOS satellite tests require separate staging hardware and are not run in GitHub-hosted CI."
           test "${{ needs.static-and-dependencies.result }}" = "success"
+          test "${{ needs.nlu-cargo-lock.result }}" = "success"
           test "${{ needs.unit-tests.result }}" = "success"
           test "${{ needs.ai-lab-browser-e2e.result }}" = "success"
           test "${{ needs.docker-build.result }}" = "success"

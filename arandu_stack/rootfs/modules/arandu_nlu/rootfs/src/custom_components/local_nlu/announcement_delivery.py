@@ -333,8 +333,14 @@ async def deliver_announcement(
                 reason=reason,
             )
 
-    # 2. Execution loop bounded by total budget, revalidating immediately before each async_call
+    # 2. Execution loop bounded by total budget, revalidating immediately before each async_call.
+    # A failing target must not abort the broadcast: keep trying the
+    # remaining targets and report every target that was never reached
+    # as failed, instead of silently dropping them from the report.
     delivered: list[str] = []
+    failed: list[str] = []
+    first_error: str | None = None
+    first_reason: str | None = None
 
     async def _send_to_target(target: DestinationEntity) -> str:
         eff_target, err_code, reason = _validate_target_ready(hass, target, options, user, ent_reg)
@@ -385,35 +391,35 @@ async def deliver_announcement(
                     accepted_id = await _send_to_target(target)
                     delivered.append(accepted_id)
                 except _TargetValidationError as ve:
-                    return DeliveryResult(
-                        success=False,
-                        error_code=ve.error_code,
-                        delivered_targets=tuple(delivered),
-                        failed_targets=(target.entity_id,),
-                        total_targets=len(targets),
-                        delivery_status="partial" if delivered else "failed",
-                        reason=ve.reason,
-                    )
+                    failed.append(target.entity_id)
+                    if first_error is None:
+                        first_error, first_reason = ve.error_code, ve.reason
                 except (asyncio.TimeoutError, Exception) as exc:
                     _LOGGER.warning("Failed delivery to %s: %s", target.entity_id, exc)
-                    return DeliveryResult(
-                        success=False,
-                        error_code="announce_failed",
-                        delivered_targets=tuple(delivered),
-                        failed_targets=(target.entity_id,),
-                        total_targets=len(targets),
-                        delivery_status="partial" if delivered else "failed",
-                        reason=target.entity_id,
-                    )
+                    failed.append(target.entity_id)
+                    if first_error is None:
+                        first_error, first_reason = "announce_failed", target.entity_id
 
     except asyncio.TimeoutError:
         return DeliveryResult(
             success=False,
             error_code="announce_failed",
             delivered_targets=tuple(delivered),
+            failed_targets=tuple(failed),
             total_targets=len(targets),
             delivery_status="partial" if delivered else "failed",
             reason="budget_timeout",
+        )
+
+    if failed:
+        return DeliveryResult(
+            success=False,
+            error_code=first_error or "announce_failed",
+            delivered_targets=tuple(delivered),
+            failed_targets=tuple(failed),
+            total_targets=len(targets),
+            delivery_status="partial" if delivered else "failed",
+            reason=first_reason,
         )
 
     return DeliveryResult(

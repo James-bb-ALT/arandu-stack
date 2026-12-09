@@ -10,7 +10,12 @@ from custom_components.local_nlu.client import (
     LocalNluClient,
     normalize_endpoint,
 )
-from custom_components.local_nlu.protocol import ProtocolError, parse_response
+from custom_components.local_nlu.protocol import (
+    ProtocolError,
+    parse_response,
+    parse_v2_plan,
+    parse_v3_plan,
+)
 
 
 class _Content:
@@ -266,6 +271,34 @@ class ProtocolTests(unittest.TestCase):
         for response in invalid:
             with self.subTest(response=response), self.assertRaises(ProtocolError):
                 parse_response(response)
+
+    def test_rejects_query_chain_in_v2_and_v3_plans(self) -> None:
+        # v1 already rejects a query mixed with effects; v2/v3 used to
+        # accept it and then silently drop the effects at execution.
+        for parse in (parse_v2_plan, parse_v3_plan):
+            with self.subTest(parse=parse):
+                with self.assertRaises(ProtocolError):
+                    parse(
+                        {
+                            "operations": [
+                                {"action": "get_state", "targets": ["sensor"]},
+                                {"action": "turn_on", "targets": ["light"]},
+                            ],
+                            "status": "plan",
+                            "version": 2 if parse is parse_v2_plan else 3,
+                        }
+                    )
+                # A lone query is still a valid plan.
+                outcome = parse(
+                    {
+                        "operations": [
+                            {"action": "get_state", "targets": ["sensor"]}
+                        ],
+                        "status": "plan",
+                        "version": 2 if parse is parse_v2_plan else 3,
+                    }
+                )
+                self.assertEqual(outcome.status, "plan")
 
     def test_rejects_unknown_fields_and_boolean_percentage(self) -> None:
         invalid = (

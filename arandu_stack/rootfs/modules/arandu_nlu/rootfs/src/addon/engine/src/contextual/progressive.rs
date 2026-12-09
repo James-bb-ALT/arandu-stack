@@ -868,6 +868,11 @@ pub fn review_proposal(request: &ReviewProposalRequest) -> ReviewProposalRespons
     }
 
     let mut operations = Vec::new();
+    // One operation per clause, like the v4 plan limit: an unbounded
+    // partial would otherwise build an unbounded reviewed plan.
+    if clauses.len() > crate::model::MAX_OPERATIONS {
+        return reject_review("too_many_clauses", start);
+    }
     for clause in &clauses {
         let Some(action) = clause
             .slots
@@ -894,8 +899,14 @@ pub fn review_proposal(request: &ReviewProposalRequest) -> ReviewProposalRespons
         } else {
             Vec::new()
         };
+        // Same 32-target ceiling the repair path enforces: a resolved
+        // slot arriving with more targets must not build a plan the
+        // resolver would refuse.
         if targets.is_empty() {
             return reject_review("missing_resolved_target", start);
+        }
+        if targets.len() > 32 {
+            return reject_review("invalid_target", start);
         }
         for target in &targets {
             if clause.constraints.excluded_targets.contains(target) {
@@ -921,6 +932,18 @@ pub fn review_proposal(request: &ReviewProposalRequest) -> ReviewProposalRespons
             .get("parameters")
             .and_then(|s| serde_json::from_value::<Parameters>(s.value.clone()).ok())
             .unwrap_or_default();
+        // An accepted `area` repair lands in the clause's `area` slot,
+        // not in `parameters`: copy it so the operation keeps the area
+        // the repair resolved, instead of silently dropping it.
+        if parameters.area.is_none()
+            && let Some(area) = clause
+                .slots
+                .get("area")
+                .filter(|s| s.status == "resolved")
+                .and_then(|s| s.value.as_str())
+        {
+            parameters.area = Some(area.to_owned());
+        }
         if !clause.constraints.excluded_targets.is_empty() {
             parameters
                 .excluded_targets

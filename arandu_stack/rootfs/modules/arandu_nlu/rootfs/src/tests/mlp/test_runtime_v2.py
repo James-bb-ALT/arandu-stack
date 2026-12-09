@@ -149,6 +149,9 @@ class _Services:
         }
         self.calls: list[dict[str, Any]] = []
         self.after_call = after_call
+        # When set, search calls return this payload instead of a single
+        # exact-name match (e.g. [] for "no match", two rows for ambiguous).
+        self.search_response: Any = None
 
     def has_service(self, domain: str, service: str) -> bool:
         return (domain, service) in self.available
@@ -156,7 +159,8 @@ class _Services:
     async def async_call(
         self, domain: str, service: str, data: dict[str, Any], *,
         blocking: bool, context: Any, target: dict[str, Any],
-    ) -> None:
+        return_response: bool = False,
+    ) -> Any:
         self.calls.append(
             {
                 "blocking": blocking, "context": context, "data": data,
@@ -165,6 +169,17 @@ class _Services:
         )
         if self.after_call is not None:
             self.after_call()
+        if return_response and (domain, service) == ("music_assistant", "search"):
+            if self.search_response is not None:
+                return self.search_response
+            provider = data.get("provider") or "spotify"
+            key = (data.get("media_type") or "track") + "s"
+            return {
+                key: [
+                    {"uri": f"{provider}://track/fixture", "name": data.get("name", "")}
+                ]
+            }
+        return None
 
 
 class _Permissions:
@@ -463,6 +478,80 @@ class MusicAssistantRuntimeTests(unittest.IsolatedAsyncioTestCase):
             hass.services.calls[1]["target"],
             {"entity_id": ["media_player.sala_ma"]},
         )
+        # The spoken text is a query, not a media id: play_media must
+        # receive the URI resolved by the search, not the raw text.
+        self.assertEqual(
+            hass.services.calls[1]["data"]["media_id"],
+            "spotify://track/fixture",
+        )
+
+    async def test_music_play_without_exact_search_match_is_unavailable(self) -> None:
+        hass = _hass(_User({("media_player.sala_ma", "control")}))
+        hass.services.search_response = {"tracks": []}
+        client = _ClientV2(
+            v2_response={
+                "music": {
+                    "action": "play",
+                    "media_query": "Queen",
+                    "provider": "spotify",
+                    "player": "media_player.sala_ma",
+                },
+                "status": "plan",
+                "version": 3,
+            },
+        )
+        runtime, _, _ = _runtime(hass, client, v2=True)
+
+        result = await runtime.async_process(_input("Toca Queen no Spotify na sala."))
+
+        self.assertEqual(result.code, "unavailable")
+        self.assertEqual(result.reason, "music_search_ambiguous_or_empty")
+        self.assertEqual(
+            [(c["domain"], c["service"]) for c in hass.services.calls],
+            [("music_assistant", "search")],
+        )
+
+    async def test_music_play_without_authenticated_user_is_denied(self) -> None:
+        hass = _hass(None)
+        client = _ClientV2(
+            v2_response={
+                "music": {
+                    "action": "play",
+                    "media_query": "Queen",
+                    "provider": "spotify",
+                    "player": "media_player.sala_ma",
+                },
+                "status": "plan",
+                "version": 3,
+            },
+        )
+        runtime, _, _ = _runtime(hass, client, v2=True)
+
+        result = await runtime.async_process(_input("Toca Queen no Spotify na sala."))
+
+        self.assertEqual(result.code, "denied")
+        self.assertEqual(hass.services.calls, [])
+
+    async def test_music_play_without_player_permission_is_denied(self) -> None:
+        hass = _hass(_User(set()))
+        client = _ClientV2(
+            v2_response={
+                "music": {
+                    "action": "play",
+                    "media_query": "Queen",
+                    "provider": "spotify",
+                    "player": "media_player.sala_ma",
+                },
+                "status": "plan",
+                "version": 3,
+            },
+        )
+        runtime, _, _ = _runtime(hass, client, v2=True)
+
+        result = await runtime.async_process(_input("Toca Queen no Spotify na sala."))
+
+        self.assertEqual(result.code, "denied")
+        self.assertEqual(hass.services.calls, [])
 
     async def test_spotify_entity_is_not_accepted_as_music_assistant_player(self) -> None:
         hass = _hass(_User({("media_player.spotify", "control")}))

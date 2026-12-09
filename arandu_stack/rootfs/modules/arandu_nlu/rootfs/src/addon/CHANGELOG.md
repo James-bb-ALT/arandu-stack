@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.7.2
+
+- Rejunta verbos partidos pelo STT ("desde liga" → "desliga", "des liga" → "desliga") no normalizador, com cobertura em v1–v4; porcentagem por extenso ("cinquenta por cento") no v1; templates de `device.status` sem área ("como está o {device}").
+- Endurece o motor: teto de 32 alvos em `resolve_primary_areas`, sem pânico em caracteres multibyte, servidor continua em erros transitórios de `accept`/`spawn`, `number()` finito, `clock_time` rejeita frações, repair de `area` e tetos em `review_proposal`.
+- Corrige a integração: planos v5 passam o `intent` (antes `TypeError` engolido como `unavailable`); música v3 com autenticação, preflight e `media_id` resolvido pela busca; `get_state` misturado a efeitos é rejeitado em v2/v3; anti-duplicata só bloqueia tentativas de resultado incerto; avisos e jobs agendados com falhas registadas; cancelamento avisa quando a parada falha.
+- Auditoria completa em `NLU-AUDIT-2026-12-07.md`. Validação em Home Assistant real e ARM64 pendente.
+
 ## 0.6.5
 
 - Preserva nomes em timers naturais (`timer para pizza de 15 minutos`, incluindo nomes compostos).

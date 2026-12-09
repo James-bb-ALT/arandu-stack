@@ -598,7 +598,12 @@
       "o {device} da {area} está desligado",
       "o {device} da {area} está ligado",
       "o {device} da {area} tá ligado",
-      "qual o estado do {device} da {area}"
+      "qual o estado do {device} da {area}",
+      "como está o {device}",
+      "o {device} está desligado",
+      "o {device} está ligado",
+      "o {device} tá ligado",
+      "qual o estado do {device}"
     ]
   },
   {

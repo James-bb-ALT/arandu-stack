@@ -941,6 +941,9 @@ fn corpus_resolution_regressions() {
     assert_eq!(register_catalog(catalog).status, "catalog_ready");
     for (text, action, target) in [
         ("como está a máquina de lavar", "query", "washer"),
+        ("como está a tomada da tv", "query", "plug"),
+        ("a tomada da tv está ligada", "query", "plug"),
+        ("qual o estado da tomada da tv", "query", "plug"),
         ("a janela da sala está aberta", "query", "window"),
         ("liga a tomada da TV", "turn_on", "plug"),
         ("liga o robô aspirador", "vacuum_start", "vacuum"),
@@ -1298,4 +1301,21 @@ fn generic_lighting_category_and_compositional_ac_regressions() {
     let second = interpret(&followup);
     assert_eq!(second.status, "plan", "{second:?}");
     assert_eq!(second.operations[0].targets, vec!["luz_varanda"]);
+}
+
+#[test]
+fn split_turn_off_verb_is_rejoined_in_v4() {
+    let _guard = catalog_test_guard();
+    assert_eq!(register_catalog(catalog()).status, "catalog_ready");
+    for text in [
+        "desde liga a luz",
+        "desde ligue a luz",
+        "des liga a luz",
+        "Desde liga a luz do quarto.",
+    ] {
+        let result = interpret(&request(text));
+        assert_eq!(result.status, "plan", "{text}: {result:?}");
+        assert_eq!(result.operations[0].action, "turn_off");
+        assert_eq!(result.operations[0].targets, vec!["light"]);
+    }
 }

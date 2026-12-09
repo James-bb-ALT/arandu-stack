@@ -10,15 +10,20 @@ from typing import Iterable
 
 from rapidfuzz import fuzz, process
 
+from contextual_lexical.split_constants import (
+    ACTIONS,
+    COMMAND_PREFIXES,
+    DESDE_LIG_FORMS,
+    ON_OFF_ACTIONS,
+    SPLIT_ACTION_VERBS,
+    SPLIT_TARGETS,
+    SPURIOUS_ARTICLES,
+    TARGET_STEMS,
+)
+
 STOPWORDS = {
     'a','o','as','os','um','uma','de','da','do','das','dos','em','na','no','nas','nos',
     'para','por','e','que','me','minha','meu','favor','porfavor','pra','pro','ao','à','com'
-}
-ACTIONS = {
-    'liga','ligue','ligar','acenda','acende','acender','desliga','desligue','desligar','apaga','apague','apagar',
-    'abre','abra','abrir','fecha','feche','fechar','trava','trave','trancar','destrava','destrave','destrancar',
-    'aumenta','aumente','diminui','diminua','coloca','coloque','ajusta','ajuste','define','defina','muda','mude',
-    'qual','quanto','quanta','mostra','mostre','diz','diga','inicia','inicie','para','pare','pausa','pause','retoma','retome'
 }
 VOICE_DOMAINS = {
     'light','fan','climate','media_player','switch','cover','lock','vacuum','scene','script','button',
@@ -28,40 +33,6 @@ TECHNICAL_SUFFIXES = {
     'update','battery','bateria','voltage','tensao','firmware','rssi','lqi','linkquality','diagnostic','config',
     'power on behavior','do not disturb','current temperature','current status','state','status'
 }
-# Verbos de ação (folded) que o ASR pode partir em dois tokens. A junção só
-# acontece em posição de comando e com evidência de alvo no resto da cláusula
-# (ver repair_split_actions / Decoder._split_action_verb), por isso "a paga
-# mensal" ou "a liga metálica" não mudam. Auditoria do corretor, 2026-12-07:
-# o sintoma "desliga" -> "desde liga" não era coberto por nenhuma camada.
-SPLIT_ACTION_VERBS = frozenset(ACTIONS)
-# Confusão observada: "desliga" sai do ASR como "desde liga" ("des" vira
-# "desde", com um "de" a mais). Não é uma partição por concatenação.
-DESDE_LIG_FORMS = {'liga': 'desliga', 'ligar': 'desligar', 'ligue': 'desligue'}
-# Artigos espúrios antes de um verbo válido ("a acende a luz").
-SPURIOUS_ARTICLES = frozenset({'a', 'o'})
-# O que pode preceder o verbo partido no início de um comando.
-COMMAND_PREFIXES = frozenset({'nao', 'nunca', 'jamais', 'e', 'ou', 'mas', 'favor'})
-# Palavras de alvo genéricas (dispositivo/cômodo) usadas como evidência de
-# que o resto da cláusula é um comando e não fala livre.
-TARGET_STEMS = frozenset({
-    'luz','lampada','luminaria','abajur','lustre','plafon','led','ventilador','tv','televisao',
-    'ar','condicionado','porta','janela','portao','cortina','persiana','fechadura','volume',
-    'temperatura','quarto','sala','cozinha','escritorio','banheiro','aspirador','robo',
-    'cafeteira','geladeira','fogao','forno','chuveiro','torneira','som','musica','alarme',
-    'timer','camera','interruptor','tomada','corredor','garagem','varanda','lavanderia',
-    'area','quintal','sensor','termostato','umidificador','aquecedor','climatizador',
-    'tranca','cadeado','spotify','radio','canal','brilho','cor','cena','rotina','automacao',
-})
-# Alvos partidos pelo ASR: (primeiro, segundo) -> chave do vocabulário (norm).
-# Só "te ve" -> "tv" por agora: é a confusão observada (já listada nas
-# acoustic phrases do legacy) e o gating no Decoder impede "ele te vê na
-# rua" -> "ele TV". A chave é "tv"; o display canónico "TV" vem do termo.
-SPLIT_TARGETS = {('te', 've'): 'tv'}
-# Família liga/desliga para o dedup de ações adjacentes no início da cláusula.
-ON_OFF_ACTIONS = frozenset({
-    'liga','ligue','ligar','desliga','desligue','desligar',
-    'acende','acenda','acender','apaga','apague','apagar',
-})
 
 
 def fold(s: str) -> str:
@@ -627,6 +598,20 @@ class AranduLexicalResolver:
             pos=max(0,m.start()-1)
         return out,changes
 
+    def _clause_has_target(self, ft: list[str], start_idx: int) -> bool:
+        """Retorna True se há evidência de alvo doméstico nos próximos 6 tokens."""
+        for j in range(start_idx, min(len(ft), start_idx + 6)):
+            w = ft[j]
+            if w in TARGET_STEMS or w in self.area_fold:
+                return True
+            for dev, _is_light in self._device_term_meta:
+                if w == dev or (' ' not in dev and fuzz.ratio(w, dev) >= 90):
+                    return True
+            for nf, _name, _eid, _dom, _area in self._real_names:
+                if len(nf) >= 4 and nf == w:
+                    return True
+        return False
+
     def repair_split_actions(self, text: str):
         """Rejunta verbos de ação partidos pelo ASR ("desliga" -> "desde liga").
 
@@ -655,17 +640,7 @@ class AranduLexicalResolver:
             ft = [fold(m.group(0)) for m in ms]
 
             def has_target(start_idx):
-                for j in range(start_idx, min(len(ms), start_idx + 6)):
-                    w = ft[j]
-                    if w in TARGET_STEMS or w in self.area_fold:
-                        return True
-                    for dev, _is_light in self._device_term_meta:
-                        if w == dev or (' ' not in dev and fuzz.ratio(w, dev) >= 90):
-                            return True
-                    for nf, _name, _eid, _dom, _area in self._real_names:
-                        if len(nf) >= 4 and nf == w:
-                            return True
-                return False
+                return self._clause_has_target(ft, start_idx)
 
             def command_position(idx):
                 if idx == 0:
@@ -709,11 +684,11 @@ class AranduLexicalResolver:
     def deduplicate_adjacent_actions(self, text: str):
         """Remove uma ação duplicada no início da cláusula ("desliga liga ...").
 
-        Restos de reparos de fragmentos podem deixar dois verbos liga/desliga
-        adjacentes no início do comando. Só atua na família liga/desliga
-        (a que o artefacto produz) e só no início da cláusula, depois de
-        uma eventual negação. "para" fica fora de propósito: é também
-        preposição ("para ligar a luz").
+        Restos de reparos de fragmentos podem deixar um verbo repetido ou o
+        artefato "desliga liga" no início do comando. Só atua quando há
+        evidência de alvo na cláusula e os dois verbos são idênticos
+        ("liga liga") ou par "des"+verbo ("desliga liga"), preservando
+        oposições intencionais como "liga desliga".
         """
         changes = []
         parts = re.split(r'([,;.!?]+)', text)
@@ -728,7 +703,10 @@ class AranduLexicalResolver:
                 start = 1
             if start + 1 >= len(ms):
                 continue
-            if ft[start] in ON_OFF_ACTIONS and ft[start + 1] in ON_OFF_ACTIONS:
+            a, b = ft[start], ft[start + 1]
+            if (a in ON_OFF_ACTIONS and b in ON_OFF_ACTIONS
+                    and (a == b or a == 'des' + b)
+                    and self._clause_has_target(ft, start + 2)):
                 before = clause[ms[start].start():ms[start + 1].end()]
                 clause = clause[:ms[start + 1].start()].rstrip() + clause[ms[start + 1].end():]
                 changes.append(Change(before, ms[start].group(0),

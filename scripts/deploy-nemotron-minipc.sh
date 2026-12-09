@@ -107,9 +107,14 @@ print('modelo instalado:', manifest.get('repo'), manifest.get('revision'))
 }
 
 write_options() {
+  run mkdir -p "$DATA_DIR"
   if [ -f "$DATA_DIR/options.json" ]; then
     run cp "$DATA_DIR/options.json" "$DATA_DIR/options.json.previous"
+    run rm -f "$DATA_DIR/.nemotron_first_install"
     log "options.json anterior salvo em options.json.previous"
+  else
+    run touch "$DATA_DIR/.nemotron_first_install"
+    log "primeira instalação registrada (.nemotron_first_install)"
   fi
   local tmp
   tmp="$(mktemp)"
@@ -195,20 +200,32 @@ do_rollback() {
   log "Rollback para a configuração/imagem anterior"
   systemctl stop "$SERVICE" || true
   docker rm -f "$CONTAINER" || true
+  local has_prev_options=0
+  local has_prev_image=0
   if [ -f "$DATA_DIR/options.json.previous" ]; then
     cp "$DATA_DIR/options.json.previous" "$DATA_DIR/options.json"
+    has_prev_options=1
     log "options.json anterior restaurado"
+  elif [ -f "$DATA_DIR/.nemotron_first_install" ]; then
+    rm -f "$DATA_DIR/options.json" "$DATA_DIR/.nemotron_first_install"
+    log "primeira instalação revertida (options.json experimental removido)"
   else
-    warn "sem options.json.previous; o serviço volta com o padrão do add-on"
+    warn "sem options.json.previous; mantendo configuração atual"
   fi
   if docker image inspect "$PREV_IMAGE" >/dev/null 2>&1; then
     docker tag "$PREV_IMAGE" "$IMAGE"
+    has_prev_image=1
     log "imagem anterior restaurada como $IMAGE"
   else
     warn "sem imagem anterior ($PREV_IMAGE); reinstale a versão estável pelo procedimento normal"
   fi
-  systemctl start "$SERVICE" || warn "falha ao reiniciar $SERVICE; inicie manualmente"
-  log "Rollback concluído — confirme no Home Assistant que o STT anterior responde"
+  if [ "$has_prev_options" = 1 ] || [ "$has_prev_image" = 1 ]; then
+    systemctl start "$SERVICE" || warn "falha ao reiniciar $SERVICE; inicie manualmente"
+    log "Rollback concluído — confirme no Home Assistant que o STT anterior responde"
+  else
+    systemctl disable "$SERVICE" >/dev/null 2>&1 || true
+    log "Rollback de primeira instalação concluído — serviço $SERVICE parado e desabilitado"
+  fi
 }
 
 case "$ACTION" in

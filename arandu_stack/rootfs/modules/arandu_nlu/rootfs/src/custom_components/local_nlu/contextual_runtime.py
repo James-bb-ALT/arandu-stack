@@ -1651,10 +1651,13 @@ class ContextualRuntime:
         except asyncio.CancelledError:
             raise
         except (ExecutionError, IdentityError, QueryError, CapabilityError) as error:
-            # A failed attempt must not arm the anti-duplicate guard:
-            # the user retrying the same command right away should get
-            # a new attempt, not "Evitei repetir a tentativa recente".
-            session.signature, session.last_execution = None, 0.0
+            # Disarm the anti-duplicate guard only when no effect was
+            # dispatched yet; once an effect has run or been attempted,
+            # keep the guard armed so retrying does not duplicate effects.
+            if attempted_effect or completed or had_effects:
+                session.signature, session.last_execution = signature, time.monotonic()
+            else:
+                session.signature, session.last_execution = None, 0.0
             return self.result("partial_failure" if completed or had_effects else getattr(error, "code", "unavailable"), user_input,
                                speech=f"Concluí {completed} operações; o restante não foi executado." if completed else "Parte dos dispositivos respondeu; parei antes de continuar." if had_effects else "Não consegui concluir essa operação.", count=completed, reason=getattr(error, "reason", str(error)))
         except Exception as error:

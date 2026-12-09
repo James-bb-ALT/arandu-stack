@@ -41,7 +41,7 @@ schema:
   auto_download: bool
   model_variant: "list(adapted|original)"
   threads: "int(1,4)"
-  nemotron_chunk_ms: "int(80,1120)"
+  nemotron_chunk_ms: "list(560)"
   padding_ms: "list(0|100|200|300)"
   profile: "list(raw|normalize_only|acoustic_only|fuzzy_only|inventory_only|full|legacy_full)"
   debug_text: bool

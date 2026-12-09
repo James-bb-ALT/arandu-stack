@@ -4,8 +4,8 @@ import re
 import time
 import unicodedata
 
-from lexical import (SPLIT_ACTION_VERBS, DESDE_LIG_FORMS, SPURIOUS_ARTICLES,
-                     COMMAND_PREFIXES, TARGET_STEMS, SPLIT_TARGETS)
+from .split_constants import (SPLIT_ACTION_VERBS, DESDE_LIG_FORMS, SPURIOUS_ARTICLES,
+                              COMMAND_PREFIXES, TARGET_STEMS, SPLIT_TARGETS)
 from .errors import LexicalError
 from .normalizer import norm, spans, Span, dynamic_allowed
 from .scoring import evidence, confidence, label
@@ -88,19 +88,23 @@ class Decoder:
         target = SPLIT_TARGETS.get((folded[0], folded[1]))
         if target is None or target not in self.vocabulary.terms:
             return None
-        # Alvo partido ("te ve" -> "TV"): exige um verbo de ação antes no
-        # mesma cláusula (é o objeto do comando) e alvo depois. Sem isto,
-        # "ele te vê na rua" viraria "ele TV na rua".
+        # Alvo partido ("te ve" -> "TV"): exige um verbo de ação imediatamente
+        # antes na mesma cláusula (com no máximo determinantes como "a"/"o"
+        # pelo meio), sem exigir outro alvo depois — assim "liga a te ve"
+        # funciona mesmo no fim da frase, e "ele acende a luz e te vê na rua"
+        # continua intacto.
+        determiners = {'a', 'o', 'as', 'os', 'esta', 'essa', 'aquela', 'minha', 'nossa'}
         found_action = False
-        for j in range(index - 1, -1, -1):
+        for j in range(index - 1, max(-1, index - 4), -1):
             if j < index - 1 and re.search(r'[.!?;,]', text[items[j].end:items[j + 1].start]):
                 break
-            if norm(items[j].original) in SPLIT_ACTION_VERBS:
+            tok = norm(items[j].original)
+            if tok in SPLIT_ACTION_VERBS:
                 found_action = True
                 break
+            if tok not in determiners:
+                break
         if not found_action:
-            return None
-        if not self._has_target_evidence(items, index, size, text):
             return None
         return target
 

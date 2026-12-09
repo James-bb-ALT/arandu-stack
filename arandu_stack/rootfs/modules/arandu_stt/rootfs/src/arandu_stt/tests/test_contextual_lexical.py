@@ -91,7 +91,9 @@ class TestContextualLexical(unittest.TestCase):
                 ('tra va a porta', 'trava a porta'),
                 ('não desde liga a luz', 'não desliga a luz'),
                 ('liga a tv e desde liga o ventilador', 'liga a tv e desliga o ventilador'),
-                ('liga a te ve da sala', 'liga a TV da sala')):
+                ('liga a te ve da sala', 'liga a TV da sala'),
+                ('liga a te ve', 'liga a TV'),
+                ('desliga a te ve', 'desliga a TV')):
             with self.subTest(raw=raw):
                 self.assertEqual(self.correct(raw)['text'].casefold(), expected.casefold())
 
@@ -100,7 +102,7 @@ class TestContextualLexical(unittest.TestCase):
         # livre nem em "a paga"/"a liga" com outro sentido.
         for text in ('desde ontem não vejo tv', 'a luz está ligada desde as oito',
                      'a paga mensal está atrasada', 'a liga metálica está quente',
-                     'ele te vê na rua'):
+                     'ele te vê na rua', 'ele acende a luz e te vê na rua'):
             with self.subTest(text=text):
                 self.assertEqual(self.correct(text)['text'].casefold(), text.casefold())
 

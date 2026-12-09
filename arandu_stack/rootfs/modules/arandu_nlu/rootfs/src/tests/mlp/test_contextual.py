@@ -158,11 +158,25 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(hass.services.calls), 1)
 
     async def test_deterministic_failure_does_not_block_immediate_retry(self):
-        # The anti-duplicate guard must only cover attempts whose
-        # outcome is uncertain. A plan that fails deterministically
-        # (second target unavailable at execution time) leaves the
-        # guard disarmed, so repeating the command retries it instead
-        # of answering "cancelled".
+        # A deterministic failure *before* any effect is dispatched
+        # leaves the anti-duplicate guard disarmed, so repeating the
+        # command retries it instead of answering "cancelled".
+        hass = hass_()
+        hass.states._states["fan.ventilador"].state = "unavailable"
+        runtime = ContextualRuntime(hass, Client(plan(operation("percentage", ["reg_fan"], {"value": 50}))))
+        first = await runtime.process(input_())
+        self.assertEqual(first.code, "stale", first)
+        self.assertEqual(len(hass.services.calls), 0)
+        hass.states._states["fan.ventilador"].state = "off"
+        second = await runtime.process(input_())
+        self.assertNotEqual(second.code, "cancelled", second)
+        self.assertEqual(second.code, "success", second)
+        self.assertEqual(len(hass.services.calls), 1)
+
+    async def test_partial_effect_failure_keeps_anti_duplicate_guard_armed(self):
+        # Once at least one effect has already executed (partial_failure),
+        # the anti-duplicate guard stays armed so an immediate retry
+        # cannot re-run the already-executed operation.
         hass = hass_()
         add(hass, "reg_fan2", "fan.second", "Segundo ventilador", {"supported_features": 49, "percentage": 50})
         hass.services.after_call = lambda: setattr(hass.states._states["fan.second"], "state", "unavailable")
@@ -173,9 +187,8 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
         hass.services.after_call = None
         hass.states._states["fan.second"].state = "off"
         second = await runtime.process(input_())
-        self.assertNotEqual(second.code, "cancelled", second)
-        self.assertEqual(second.code, "success", second)
-        self.assertEqual(len(hass.services.calls), 3)
+        self.assertEqual(second.code, "cancelled", second)
+        self.assertEqual(len(hass.services.calls), 1)
 
     async def test_progressive_v5_plan_keeps_operation_intent(self):
         # A v5-reviewed plan used to build Operation without its

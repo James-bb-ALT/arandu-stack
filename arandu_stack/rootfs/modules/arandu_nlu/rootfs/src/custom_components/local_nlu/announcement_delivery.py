@@ -401,11 +401,13 @@ async def deliver_announcement(
                         first_error, first_reason = "announce_failed", target.entity_id
 
     except asyncio.TimeoutError:
+        reached = set(delivered) | set(failed)
+        remaining = [t.entity_id for t in targets if t.entity_id not in reached]
         return DeliveryResult(
             success=False,
             error_code="announce_failed",
             delivered_targets=tuple(delivered),
-            failed_targets=tuple(failed),
+            failed_targets=tuple(failed + remaining),
             total_targets=len(targets),
             delivery_status="partial" if delivered else "failed",
             reason="budget_timeout",

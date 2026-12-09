@@ -337,7 +337,9 @@ class LocalNluRuntime:
             outcome = parse_v3_plan(raw)
         except (CatalogError, ClientError, ProtocolError):
             return RuntimeResult(code="unavailable")
-        except Exception:
+        except Exception as error:
+            # Log only the exception type: the message can carry user data.
+            _LOGGER.warning("ARANDU runtime v3_interpret failed (%s)", type(error).__name__)
             return RuntimeResult(code="unavailable")
 
         if outcome.status == "plan" and outcome.music is not None:
@@ -387,7 +389,8 @@ class LocalNluRuntime:
             outcome = parse_response(raw)
         except (CatalogError, ClientError, ProtocolError):
             return RuntimeResult(code="unavailable")
-        except Exception:
+        except Exception as error:
+            _LOGGER.warning("ARANDU runtime v1_interpret failed (%s)", type(error).__name__)
             return RuntimeResult(code="unavailable")
         if outcome.status != "plan":
             return RuntimeResult(code=outcome.status)
@@ -400,7 +403,8 @@ class LocalNluRuntime:
             return RuntimeResult(code="denied")
         try:
             user = await self._hass.auth.async_get_user(user_id)
-        except Exception:
+        except Exception as error:
+            _LOGGER.warning("ARANDU runtime v1_auth failed (%s)", type(error).__name__)
             return RuntimeResult(code="denied")
         if user is None or user.is_active is not True:
             return RuntimeResult(code="denied")
@@ -414,7 +418,8 @@ class LocalNluRuntime:
             return RuntimeResult(code="stale")
         except _PreflightError as error:
             return RuntimeResult(code=error.code)
-        except Exception:
+        except Exception as error:
+            _LOGGER.warning("ARANDU runtime v1_preflight failed (%s)", type(error).__name__)
             return RuntimeResult(code="unavailable")
 
         if prepared[0].action == "get_state":
@@ -422,7 +427,8 @@ class LocalNluRuntime:
                 states = self._query(prepared[0], user)
             except _PreflightError as error:
                 return RuntimeResult(code=error.code)
-            except Exception:
+            except Exception as error:
+                _LOGGER.warning("ARANDU runtime v1_query failed (%s)", type(error).__name__)
                 return RuntimeResult(code="unavailable")
             return RuntimeResult(
                 code="query_success",
@@ -441,7 +447,8 @@ class LocalNluRuntime:
                 completed += 1
         except _PreflightError as error:
             return RuntimeResult(code=error.code, operation_count=completed)
-        except Exception:
+        except Exception as error:
+            _LOGGER.warning("ARANDU runtime v1_execute failed (%s)", type(error).__name__)
             return RuntimeResult(code="execution_failed", operation_count=completed)
         return RuntimeResult(code="success", operation_count=completed)
 
@@ -458,7 +465,8 @@ class LocalNluRuntime:
             outcome = parse_v2_plan(raw)
         except (CatalogError, ClientError, ProtocolError):
             return RuntimeResult(code="unavailable")
-        except Exception:
+        except Exception as error:
+            _LOGGER.warning("ARANDU runtime v2_interpret failed (%s)", type(error).__name__)
             return RuntimeResult(code="unavailable")
         if outcome.status != "plan":
             return RuntimeResult(code=outcome.status)
@@ -478,7 +486,8 @@ class LocalNluRuntime:
             return RuntimeResult(code="denied")
         try:
             user = await self._hass.auth.async_get_user(user_id)
-        except Exception:
+        except Exception as error:
+            _LOGGER.warning("ARANDU runtime v2_auth failed (%s)", type(error).__name__)
             return RuntimeResult(code="denied")
         if user is None or user.is_active is not True:
             return RuntimeResult(code="denied")
@@ -497,7 +506,8 @@ class LocalNluRuntime:
             return RuntimeResult(code="stale")
         except _PreflightError as error:
             return RuntimeResult(code=error.code)
-        except Exception:
+        except Exception as error:
+            _LOGGER.warning("ARANDU runtime v2_preflight failed (%s)", type(error).__name__)
             return RuntimeResult(code="unavailable")
 
         completed = 0
@@ -514,7 +524,8 @@ class LocalNluRuntime:
                 completed += 1
         except _PreflightError as error:
             return RuntimeResult(code=error.code, operation_count=completed)
-        except Exception:
+        except Exception as error:
+            _LOGGER.warning("ARANDU runtime v2_execute failed (%s)", type(error).__name__)
             return RuntimeResult(code="execution_failed", operation_count=completed)
         return RuntimeResult(code="success", operation_count=completed)
 
@@ -535,6 +546,19 @@ class LocalNluRuntime:
         music: MusicPlan,
         context: Any,
     ) -> RuntimeResult:
+        # Music used to bypass the authentication, permission and
+        # preflight every other effect goes through: resolve the caller
+        # first, exactly like `_execute_v2_operations` does.
+        user_id = getattr(context, "user_id", None)
+        if type(user_id) is not str:
+            return RuntimeResult(code="denied")
+        try:
+            user = await self._hass.auth.async_get_user(user_id)
+        except Exception as error:
+            _LOGGER.warning("ARANDU runtime v3_music_auth failed (%s)", type(error).__name__)
+            return RuntimeResult(code="denied")
+        if user is None or user.is_active is not True:
+            return RuntimeResult(code="denied")
         if music.player is None:
             if music.player_area is not None:
                 player = self._resolve_music_player_in_area(music.player_area)
@@ -566,6 +590,10 @@ class LocalNluRuntime:
                     return RuntimeResult(code="missing_slot", missing_slot="player")
         if not _is_music_assistant_player(self._hass, music.player):
             return RuntimeResult(code="stale")
+        try:
+            self._preflight_music_player(music.player, user)
+        except _PreflightError as error:
+            return RuntimeResult(code=error.code)
         services = self._hass.services
         try:
             if music.action == "play":
@@ -575,18 +603,29 @@ class LocalNluRuntime:
                     return RuntimeResult(code="stale")
                 if services.has_service("music_assistant", "play_media") is not True:
                     return RuntimeResult(code="stale")
-                search_data = {"name": music.media_query}
-                if music.media_type is not None:
-                    search_data["media_type"] = music.media_type
+                media_type = music.media_type or "track"
+                search_data = {"name": music.media_query, "media_type": media_type}
                 if music.provider is not None:
                     search_data["provider"] = music.provider
-                await services.async_call(
+                raw = await services.async_call(
                     "music_assistant", "search", search_data,
                     blocking=True, context=context, target={},
+                    return_response=True,
                 )
+                # The search result decides what plays: the spoken text
+                # is a query, not a media id. Require exactly one
+                # exact-name match, like the contextual path does.
+                uri = _resolve_music_search_uri(
+                    raw, media_type, music.media_query, music.provider
+                )
+                if uri is None:
+                    return RuntimeResult(
+                        code="unavailable",
+                        reason="music_search_ambiguous_or_empty",
+                    )
                 play_data: dict[str, Any] = {
-                    "media_id": music.media_query,
-                    "media_type": music.media_type or "track",
+                    "media_id": uri,
+                    "media_type": media_type,
                     "enqueue": music.queue_mode or "replace",
                 }
                 if music.provider is not None:
@@ -617,8 +656,40 @@ class LocalNluRuntime:
                 target={"entity_id": [music.player]},
             )
             return RuntimeResult(code="success", operation_count=1)
-        except Exception:
+        except Exception as error:
+            _LOGGER.warning("ARANDU runtime v3_music failed (%s)", type(error).__name__)
             return RuntimeResult(code="execution_failed")
+
+    def _preflight_music_player(self, entity_id: str, user: Any) -> None:
+        """Preflight a Music Assistant player like any other effect target.
+
+        The player must exist, not be disabled, be exposed to the
+        conversation assistant, be available, and be controllable by
+        the caller. Raises `_PreflightError("stale")` or `("denied")`.
+        """
+        from homeassistant.components.homeassistant import exposed_entities
+
+        registry = entity_registry.async_get(self._hass)
+        entry = next(
+            (item for item in registry.entities.values() if item.entity_id == entity_id),
+            None,
+        )
+        if entry is None or entry.disabled_by is not None:
+            raise _PreflightError("stale")
+        if (
+            exposed_entities.async_should_expose(
+                self._hass, "conversation", entity_id
+            )
+            is not True
+        ):
+            raise _PreflightError("stale")
+        state = self._hass.states.get(entity_id)
+        if state is None or state.state in (STATE_UNAVAILABLE, STATE_UNKNOWN):
+            raise _PreflightError("stale")
+        if user.is_admin is not True and (
+            user.permissions.check_entity(entity_id, POLICY_CONTROL) is not True
+        ):
+            raise _PreflightError("denied")
 
     def _remember_pending(self, conversation_id: str, pending: _PendingDialogue) -> None:
         if len(self._pending) >= _MAX_PENDING_DIALOGUES:
@@ -1014,6 +1085,41 @@ def _action_supports_domain(action: str, domain: str) -> bool:
         "light",
         "switch",
     )
+
+
+def _resolve_music_search_uri(
+    raw: Any,
+    media_type: str,
+    query: str,
+    provider: str | None,
+) -> str | None:
+    """Pick the single exact-name match out of a Music Assistant search.
+
+    Returns the item URI, or `None` when the response is malformed or
+    does not resolve to exactly one match (ambiguous or empty). Mirrors
+    the contextual path's rule so both routes play the same item.
+    """
+    if type(raw) is not dict:
+        return None
+    items = raw.get(media_type + "s", [])
+    if type(items) is not list or len(items) > 25:
+        return None
+    wanted = _normalize_pt(query)
+    matches = [
+        candidate
+        for candidate in items
+        if type(candidate) is dict
+        and type(candidate.get("uri")) is str
+        and type(candidate.get("name")) is str
+        and _normalize_pt(candidate["name"]) == wanted
+        and (
+            provider is None
+            or candidate["uri"].startswith(provider + "://")
+        )
+    ]
+    if len(matches) != 1:
+        return None
+    return matches[0]["uri"]
 
 
 def _is_music_assistant_player(hass: Any, entity_id: str) -> bool:

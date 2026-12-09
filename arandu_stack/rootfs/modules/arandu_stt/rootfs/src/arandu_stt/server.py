@@ -138,7 +138,10 @@ class Engine:
             self.state = 'loading'
             self.last_load_error = None
             try:
-                backend = create_backend(self.model, self.model_dir, self.threads, chunk_ms=self.chunk_ms).load()
+                if self.model == 'nemotron_ptbr_int4':
+                    backend = create_backend(self.model, self.model_dir, self.threads, chunk_ms=self.chunk_ms).load()
+                else:
+                    backend = create_backend(self.model, self.model_dir, self.threads).load()
                 if _process_tree_rss_bytes() > CATALOG[self.model]['memory_limit_mb'] * 1024**2:
                     backend.close()
                     self.state = 'degraded'
@@ -513,7 +516,7 @@ def parse_args(argv=None):
     p.add_argument('--inventory', type=Path, default=Path('/data/arandu_ha_inventory.json'))
     p.add_argument('--uri', default='tcp://0.0.0.0:10350')
     p.add_argument('--threads', type=int, default=2)
-    p.add_argument('--chunk-ms', type=int, default=560,
+    p.add_argument('--chunk-ms', type=int, choices=(560,), default=560,
                    help='Tamanho do chunk de streaming em ms (Nemotron PT-BR INT4: somente 560)')
     p.add_argument('--max-clients', type=int, default=16)
     p.add_argument('--padding-ms', type=int, choices=(0,100,200,300), default=0)

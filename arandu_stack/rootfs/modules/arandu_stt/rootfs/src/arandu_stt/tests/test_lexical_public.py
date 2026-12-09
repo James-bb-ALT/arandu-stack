@@ -61,13 +61,18 @@ class TestPublicResolver(unittest.TestCase):
                 ('tra va a porta', 'trava a porta'),
                 ('não desde liga a luz', 'não desliga a luz'),
                 ('liga a tv e desde liga o ventilador', 'liga a tv e desliga o ventilador'),
-                ('liga a te ve da sala', 'liga a TV da sala')):
+                ('liga a te ve da sala', 'liga a TV da sala'),
+                ('liga a te ve', 'liga a TV'),
+                ('desliga a te ve', 'desliga a TV'),
+                ('desliga liga a luz', 'desliga a luz'),
+                ('liga liga a luz', 'liga a luz')):
             with self.subTest(raw=raw):
                 self.assertEqual(self.full(raw).casefold(), expected.casefold())
 
     def test_split_repair_never_rewrites_free_speech(self):
         for text in ('desde ontem não vejo tv', 'a luz está ligada desde as oito',
-                     'a paga mensal está atrasada', 'a liga metálica está quente'):
+                     'a paga mensal está atrasada', 'a liga metálica está quente',
+                     'liga desliga', 'liga desliga a luz'):
             with self.subTest(text=text):
                 self.assertEqual(self.full(text).casefold(), text.casefold())
 

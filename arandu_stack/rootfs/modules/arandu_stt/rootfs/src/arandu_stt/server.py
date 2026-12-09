@@ -37,7 +37,7 @@ NAME = 'arandu-fastconformer-ptbr-int8'  # Preserve Assist's existing selected m
 UPSTREAM = 'https://huggingface.co/nvidia/stt_pt_fastconformer_hybrid_large_pc'
 MAX_SECONDS = 35
 MAX_INPUT_BYTES = 2 * 16000 * MAX_SECONDS
-VERSION = '4.1.0'
+VERSION = '4.2.0'
 
 
 def pcm16_to_float32(pcm: bytes) -> np.ndarray:
@@ -102,11 +102,12 @@ def _process_tree_rss_bytes() -> int:
 
 
 class Engine:
-    def __init__(self, model_dir: Path, threads: int, model='fastconformer', variant='adapted', resident_policy='RESIDENT'):
+    def __init__(self, model_dir: Path, threads: int, model='fastconformer', variant='adapted', resident_policy='RESIDENT', chunk_ms=560):
         if resident_policy not in {'RESIDENT', 'LAZY', 'OFF'}:
             raise ValueError(f'Política STT inválida: {resident_policy}')
         self.model_dir = Path(model_dir)
         self.model, self.variant, self.threads = model, variant, threads
+        self.chunk_ms = int(chunk_ms)
         self.resident_policy = resident_policy
         manifest_path = self.model_dir / 'manifest.json'
         self.manifest = json.loads(manifest_path.read_text(encoding='utf-8')) if manifest_path.exists() else {}
@@ -137,7 +138,7 @@ class Engine:
             self.state = 'loading'
             self.last_load_error = None
             try:
-                backend = create_backend(self.model, self.model_dir, self.threads).load()
+                backend = create_backend(self.model, self.model_dir, self.threads, chunk_ms=self.chunk_ms).load()
                 if _process_tree_rss_bytes() > CATALOG[self.model]['memory_limit_mb'] * 1024**2:
                     backend.close()
                     self.state = 'degraded'
@@ -211,6 +212,7 @@ class Engine:
             'model': self.model,
             'variant': self.variant,
             'backend': CATALOG[self.model]['runtime'],
+            'chunk_ms': self.chunk_ms,
             'public_service_id': NAME,
             'threads': self.threads,
             'device': 'cpu',
@@ -511,6 +513,8 @@ def parse_args(argv=None):
     p.add_argument('--inventory', type=Path, default=Path('/data/arandu_ha_inventory.json'))
     p.add_argument('--uri', default='tcp://0.0.0.0:10350')
     p.add_argument('--threads', type=int, default=2)
+    p.add_argument('--chunk-ms', type=int, default=560,
+                   help='Tamanho do chunk de streaming em ms (Nemotron PT-BR INT4: somente 560)')
     p.add_argument('--max-clients', type=int, default=16)
     p.add_argument('--padding-ms', type=int, choices=(0,100,200,300), default=0)
     p.add_argument('--profile', choices=('raw','normalize_only','acoustic_only','fuzzy_only','inventory_only','full','legacy_full'), default='full')
@@ -564,7 +568,7 @@ async def main(argv=None):
     resolver = ContextualResolver(a.inventory, HERE/'resources', config_path=a.lexical_config, overrides=overrides)
     LOG.info('Carregando %s | threads=%s | profile=%s | padding=%sms', a.stt_model, a.threads, a.profile, a.padding_ms)
     LOG.info('Resolver: %s', resolver.stats())
-    engine = Engine(a.model_dir, a.threads, a.stt_model, a.model_variant, resident_policy=a.resident_policy)
+    engine = Engine(a.model_dir, a.threads, a.stt_model, a.model_variant, resident_policy=a.resident_policy, chunk_ms=a.chunk_ms)
     engine.client_limit = a.max_clients
     metrics = Metrics(a.metrics, a.debug_text, a.stt_model, a.model_variant)
     server = AsyncServer.from_uri(a.uri)

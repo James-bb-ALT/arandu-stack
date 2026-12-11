@@ -307,7 +307,7 @@ def create_app(root, executable=None, threads=2, runtime_settings=None):
             'process_rss_mb':_process_rss_mb(pid),'available_memory_mb':_available_memory_mb(),
             'preload_attempted':residency['preload_attempted'],'preload_success':residency['preload_success'],
             'recoveries_count':residency['recoveries_count'],'cold_start_last_request':residency['cold_start_last_request'],
-            'contract_version':adapter.settings.get('contract_version',1),"busy": lock.locked(), "threads": adapter.threads,
+            'contract_version':adapter.settings.get('contract_version',1),"busy": lock.locked(), "threads": cfg.threads if hasattr(adapter, 'engine_config') else adapter.threads,
             'configured_engine':adapter.settings.get('llm_engine','llama.cpp'),
             'active_engine':getattr(adapter,'active_engine',None),
             'fallback_used':bool(getattr(adapter,'fallback_from',None)),
@@ -589,6 +589,14 @@ def create_app(root, executable=None, threads=2, runtime_settings=None):
                             original_settings=dict(adapter.settings)
                             original_threads=adapter.threads
                             try:
+                                # Freeze all effective preset values so only the
+                                # tested thread count changes between candidates.
+                                adapter.settings.update(llm_preset='custom',threads_batch=cfg.threads_batch,flash_attention=cfg.flash_attention,
+                                    context_size=cfg.context_size,llm_device=cfg.device,
+                                    llm_batch_size=cfg.batch_size,llm_micro_batch_size=cfg.micro_batch_size,
+                                    llm_gpu_layers=cfg.gpu_layers,llm_kv_cache_type=cfg.kv_cache_type,
+                                    llm_prompt_cache=cfg.prompt_cache,llm_tensor_repacking=cfg.tensor_repacking,
+                                    llm_speculative_mode=cfg.speculative_mode)
                                 for threads in thread_counts:
                                     if threads == cfg.threads:
                                         continue

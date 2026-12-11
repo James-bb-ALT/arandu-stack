@@ -87,9 +87,9 @@ async def _ensure_once(adapter,key,*,rollback=True):
     if not executable:raise EngineError('engine_not_installed',f'{config.engine_id} não instalado; artefacto pinado ausente')
     path=adapter.root/key/MODELS[key]['file']
     stat=path.stat();weights=(key,stat.st_size,stat.st_mtime_ns)
-    identity=weights+(config.engine_id,config.device,adapter.threads,adapter.settings['context_size'],
+    identity=weights+(config.engine_id,config.device,config.threads,config.threads_batch,config.context_size,
                       config.batch_size,config.micro_batch_size,config.gpu_layers,
-                      config.kv_cache_type,config.tensor_repacking,config.speculative_mode,
+                      config.kv_cache_type,config.flash_attention,config.tensor_repacking,config.speculative_mode,
                       config.ram_limit_mb,config.vram_limit_mb)
     verified=getattr(adapter,'verified_models',set())
     if weights not in verified:

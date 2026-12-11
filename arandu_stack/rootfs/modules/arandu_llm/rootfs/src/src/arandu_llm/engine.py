@@ -11,7 +11,7 @@ launched by Arandu.
 from __future__ import annotations
 
 import asyncio
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 import json
 import math
 import os
@@ -145,11 +145,13 @@ class EngineConfig:
     device: str = "cpu"
     preset: str = "custom"
     threads: int = 2
+    threads_batch: int | None = None
     context_size: int = 4096
     batch_size: int = 2048
     micro_batch_size: int = 512
     gpu_layers: int = 0
     kv_cache_type: str = "f16"
+    flash_attention: bool | None = None
     prompt_cache: bool = False
     tensor_repacking: bool = False
     repack_mode: str = "auto"  # ik_llama.cpp -rtr: 0 | 1 | auto
@@ -208,6 +210,8 @@ class EngineConfig:
             value = getattr(self, name)
             if type(value) is not int or not low <= value <= high:
                 raise EngineError("invalid_engine_config", f"{name} fora do intervalo {low}–{high}")
+        if self.threads_batch is not None and (type(self.threads_batch) is not int or not 1 <= self.threads_batch <= 64):
+            raise EngineError("invalid_engine_config", "threads_batch fora do intervalo 1–64")
         if self.micro_batch_size > self.batch_size:
             raise EngineError("invalid_engine_config", "micro_batch_size não pode exceder batch_size")
         if self.device == "cpu" and self.gpu_layers:
@@ -221,6 +225,8 @@ class EngineConfig:
         for name in ("prompt_cache", "tensor_repacking"):
             if type(getattr(self, name)) is not bool:
                 raise EngineError("invalid_engine_config", f"{name} deve ser booleano")
+        if self.flash_attention is not None and type(self.flash_attention) is not bool:
+            raise EngineError("invalid_engine_config", "flash_attention deve ser booleano ou ausente")
         if self.tensor_repacking and not cap.tensor_repacking:
             raise EngineError("repacking_unsupported", f"{cap.name} não suporta tensor repacking")
         if self.tensor_repacking and self.device != "cpu":
@@ -300,6 +306,39 @@ def resolve_executable(config: EngineConfig, default: str | None = None) -> str 
     return None
 
 
+def apply_hardware_preset(config: EngineConfig, hardware) -> EngineConfig:
+    """Translate the supported preset fields into actual process settings."""
+    if config.preset == 'custom':
+        return config.validate()
+    from .hardware import preset_config
+    preset = preset_config(config.preset, hardware)
+    gpu_preset = config.preset in {'low_vram_gpu', 'nvidia_pascal', 'hybrid_cpu_gpu', 'multi_gpu'}
+    if gpu_preset and not hardware.gpus:
+        raise EngineError('preset_hardware_unavailable', 'O preset exige GPU detectada')
+    if config.preset == 'nvidia_pascal' and not any(gpu.is_pascal for gpu in hardware.gpus):
+        raise EngineError('preset_hardware_unavailable', 'O preset Pascal exige GPU NVIDIA Pascal')
+    if config.preset == 'multi_gpu' and len(hardware.discrete_gpus) < 2:
+        raise EngineError('preset_hardware_unavailable', 'O preset multi-GPU exige duas GPUs discretas')
+    device = ('hybrid' if config.preset == 'hybrid_cpu_gpu' else 'gpu') if gpu_preset else 'cpu'
+    if preset.gpu_layers is None:
+        if config.gpu_layers <= 0:
+            raise EngineError('preset_gpu_layers_required', 'Defina o número de camadas GPU para este preset')
+        layers = config.gpu_layers
+    else:
+        layers = 999 if preset.gpu_layers == -1 else preset.gpu_layers
+    # The pinned llama.cpp CLI supports --flash-attn on/off. Experimental
+    # fork builds may use different options, so keep their cache conservative.
+    flash = preset.flash_attention if config.engine_id == 'llama.cpp' else None
+    cache = (preset.kv_cache_type_k if flash and
+             preset.kv_cache_type_k == preset.kv_cache_type_v else 'f16')
+    return replace(config, device=device, threads=min(64, preset.threads),
+                   threads_batch=min(64, preset.threads_batch),
+                   context_size=preset.context_size, batch_size=preset.batch_size,
+                   micro_batch_size=preset.ubatch_size, gpu_layers=layers,
+                   kv_cache_type=cache, flash_attention=flash,
+                   prompt_cache=preset.prompt_cache).validate()
+
+
 def build_command(config: EngineConfig, executable: str, model_path: str | Path,
                   port: int) -> list[str]:
     """Build a process command without inventing undocumented CLIs."""
@@ -307,7 +346,7 @@ def build_command(config: EngineConfig, executable: str, model_path: str | Path,
     model = str(model_path)
     if config.engine_id in {"llama.cpp", "ik_llama.cpp", "bitnet", "prism"}:
         command = [executable, "-m", model, "--host", "127.0.0.1", "--port", str(port),
-                   "-t", str(config.threads), "-tb", str(config.threads),
+                   "-t", str(config.threads), "-tb", str(config.threads_batch or config.threads),
                    "--poll", "0", "--poll-batch", "0", "-c", str(config.context_size),
                    "-b", str(config.batch_size), "-ub", str(config.micro_batch_size),
                    "-ngl", str(config.gpu_layers), "--parallel", "1", "--jinja",
@@ -315,6 +354,10 @@ def build_command(config: EngineConfig, executable: str, model_path: str | Path,
         if config.kv_cache_type != "f16":
             command += ["--cache-type-k", config.kv_cache_type,
                         "--cache-type-v", config.kv_cache_type]
+        if config.flash_attention is not None:
+            if config.engine_id != 'llama.cpp':
+                raise EngineError('flash_attention_unverified', 'Opção de flash attention não validada para esta engine')
+            command += ['--flash-attn', 'on' if config.flash_attention else 'off']
         if config.prompt_cache:
             command.append("--cache-prompt")
         if config.engine_id in {"ik_llama.cpp", "bitnet"} and config.tensor_repacking:

@@ -15,6 +15,31 @@ from arandu_llm.models import MODELS  # noqa: E402
 
 
 class ConfigTests(unittest.TestCase):
+    def test_hardware_preset_changes_effective_engine_arguments(self):
+        from arandu_llm.engine import apply_hardware_preset
+        from arandu_llm.hardware import CpuInfo, GpuInfo, HardwareInfo
+
+        hardware = HardwareInfo(cpu=CpuInfo(physical_cores=4, logical_cores=8))
+        config = apply_hardware_preset(EngineConfig(preset='cpu_legacy_avx2'), hardware)
+        self.assertEqual((config.threads, config.threads_batch, config.batch_size,
+                          config.micro_batch_size, config.device), (4, 8, 512, 128, 'cpu'))
+        command = build_command(config, 'llama-server', 'model.gguf', 1234)
+        self.assertEqual(command[command.index('-t') + 1], '4')
+        self.assertEqual(command[command.index('-tb') + 1], '8')
+        modern = apply_hardware_preset(EngineConfig(preset='cpu_modern'), hardware)
+        modern_command = build_command(modern, 'llama-server', 'model.gguf', 1234)
+        self.assertEqual(modern_command[modern_command.index('--flash-attn') + 1], 'on')
+        self.assertEqual(modern.kv_cache_type, 'q8_0')
+        with self.assertRaises(EngineError):
+            apply_hardware_preset(EngineConfig(preset='low_vram_gpu'), hardware)
+        gpu = GpuInfo(index=0, name='P100', vendor='nvidia', cuda_capability=(6,0))
+        gpu_hardware = HardwareInfo(cpu=hardware.cpu, gpus=(gpu,))
+        pascal = apply_hardware_preset(EngineConfig(preset='nvidia_pascal'), gpu_hardware)
+        self.assertEqual((pascal.device, pascal.gpu_layers, pascal.kv_cache_type), ('gpu', 999, 'f16'))
+        with self.assertRaises(EngineError) as raised:
+            apply_hardware_preset(EngineConfig(preset='low_vram_gpu'), gpu_hardware)
+        self.assertEqual(raised.exception.code, 'preset_gpu_layers_required')
+
     def test_generic_llama_server_is_not_mistaken_for_a_fork(self):
         import tempfile
         from unittest.mock import patch

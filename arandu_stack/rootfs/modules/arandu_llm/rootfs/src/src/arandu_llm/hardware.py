@@ -7,7 +7,7 @@ injetáveis, para os testes usarem fixtures sem tocar na máquina.
 Nada aqui presume hardware concreto (ex.: não assume uma iGPU HD 530): o que
 não for detetado fica ``None``/vazio e é registado em ``warnings``.
 
-Regra de segurança: AVX-512/VNNI/AMX nunca são ativados em Skylake, mesmo que
+Regra de segurança: AVX-512/VNNI/AMX nunca são ativados em Skylake cliente, mesmo que
 as flags apareçam (hipervisor a mascarar CPUID, cpuinfo adulterado, etc.).
 """
 from __future__ import annotations
@@ -85,7 +85,9 @@ class CpuInfo:
 
     @property
     def is_skylake(self) -> bool:
-        return bool(self.microarch and self.microarch.startswith("skylake"))
+        # Client Skylake (models 78/94), not Skylake-X/server (model 85),
+        # which may expose AVX-512.
+        return self.microarch == "skylake"
 
 
 @dataclass(frozen=True)
@@ -253,7 +255,7 @@ def features_from_flags(flags: frozenset | set | Sequence[str]) -> CpuFeatures:
 def safe_cpu_features(cpu: CpuInfo) -> CpuFeatures:
     """Features que podem ser ativadas com segurança neste CPU.
 
-    Nunca AVX-512/VNNI/AMX em Skylake (o i5-6500T não os tem; se as flags
+    Nunca AVX-512/VNNI/AMX em Skylake cliente (o i5-6500T não os tem; se as flags
     aparecerem, são um erro de deteção/hipervisor e são ignoradas).
     """
     feats = cpu.features
@@ -734,7 +736,7 @@ def _apply_safety(config: PresetConfig, hw: HardwareInfo,
 
     updates["cpu_features_enabled"] = safe_cpu_features(hw.cpu).enabled()
     if hw.cpu.is_skylake and (hw.cpu.features.avx512 or hw.cpu.features.vnni):
-        notes.append("AVX-512/VNNI ignorados: Skylake nunca os ativa")
+        notes.append("AVX-512/VNNI ignorados no Skylake cliente")
     updates["notes"] = tuple(notes) + tuple(
         n for n in config.notes if n not in notes)
     return replace(config, **updates)

@@ -64,7 +64,14 @@ teto rígido. Keep-alive descarrega após o período ocioso configurado.
 
 `cpu_legacy_avx2`, `cpu_modern`, `cpu_low_latency`, `cpu_max_throughput`,
 `low_vram_gpu`, `nvidia_pascal`, `hybrid_cpu_gpu`, `multi_gpu`, `custom`.
-Em Skylake nunca são ativados AVX-512/VNNI/AMX. Pascal (P100) usa
+Um preset não customizado define threads, threads de batch, contexto,
+batch, microbatch, dispositivo, camadas GPU e cache de prompt ao carregar.
+Nos presets de ajuste GPU manual, o operador deve informar as camadas GPU.
+No llama.cpp pinado, flash attention e KV seguem o preset; nos forks
+experimentais o KV fica em F16 até validar as opções do binário. Outras opções
+do descritor, como distribuição NUMA e tensor split, não são aplicadas.
+No Skylake cliente do i5-6500T não são ativados AVX-512/VNNI/AMX; Skylake-X
+com AVX-512 detectado mantém essa capacidade. Pascal (P100) usa
 CUDA 12.x e desativa flash attention/KV-V quantizado quando incompatível.
 A meta de 30 tok/s no i5-6500T é realista apenas para modelos ≤~1B; metas por
 classe devem ser confirmadas no Benchmark Lab em hardware físico.

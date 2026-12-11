@@ -100,6 +100,12 @@ class TestCpuParsing(unittest.TestCase):
         self.assertTrue(cpu.features.avx512)  # flag lida, mas não ativável
         safe = safe_cpu_features(cpu)
         self.assertFalse(safe.avx512 or safe.vnni or safe.amx)
+
+    def test_skylake_x_retains_detected_avx512(self):
+        from arandu_llm.hardware import CpuInfo, CpuFeatures
+        cpu = CpuInfo(microarch='skylake_x', family=6, model=85,
+                      features=CpuFeatures(avx=True, avx2=True, avx512=True))
+        self.assertTrue(safe_cpu_features(cpu).avx512)
         config = preset_config("cpu_modern", hw(SKYLAKE_LYING))
         self.assertNotIn("avx512", config.cpu_features_enabled)
         self.assertNotIn("vnni", config.cpu_features_enabled)

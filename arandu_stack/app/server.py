@@ -32,7 +32,7 @@ MODULES = {
     'stt': ('arandu_stt', 'STT', 'Áudio para texto · FastConformer / Whisper'),
     'nlu': ('ptbr_nlu', 'NLU', 'Comandos e validação · Rust'),
     'decision': ('arandu_decision', 'Decision', 'E5 / MiniLM · CPU / GPU Intel'),
-    'llm': ('arandu_llm', 'LLM', 'LLM 2.0 · Tucano / Qwen3 CPU'),
+    'llm': ('arandu_llm', 'LLM', 'LLM 3.0 · inferência local multi-backend'),
     'tts': ('arandu_tts', 'TTS', 'Texto para áudio · Piper / Pocket'),
 }
 

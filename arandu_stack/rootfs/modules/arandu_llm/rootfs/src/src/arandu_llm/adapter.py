@@ -186,6 +186,7 @@ class Llama:
         self.resource_error = None
         self.fallback_from = None
         self._fallback_signature = None
+        self._preset_hardware = None
         self.phase = "loading"
         self.settings = {'context_size': 4096, 'temperature': 0.0, 'max_tokens': 192,
                          'llm_engine': 'llama.cpp', 'llm_device': 'cpu', **(settings or {})}
@@ -193,7 +194,7 @@ class Llama:
     def engine_config(self):
         from .engine import EngineConfig
         data = {k: v for k, v in self.settings.items()
-                if k.startswith('llm_') or k in {'threads', 'context_size'}}
+                if k.startswith('llm_') or k in {'threads', 'threads_batch', 'context_size', 'flash_attention'}}
         data.setdefault('threads', self.threads)
         data.setdefault('context_size', self.settings.get('context_size', 4096))
         # Panel names for the advanced fields.
@@ -210,7 +211,14 @@ class Llama:
         }.items():
             if panel in self.settings:
                 data[canonical] = self.settings[panel]
-        return EngineConfig.from_mapping(data)
+        config = EngineConfig.from_mapping(data)
+        if config.preset != 'custom':
+            from .hardware import detect_hardware
+            from .engine import apply_hardware_preset
+            if self._preset_hardware is None:
+                self._preset_hardware = detect_hardware()
+            config = apply_hardware_preset(config, self._preset_hardware)
+        return config
 
     def is_loaded(self):
         if self.active_engine == 'openvino':

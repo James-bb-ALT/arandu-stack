@@ -1,7 +1,7 @@
 # 12.0.0 — LLM multi-backend (2026-12-11)
 
 - **Engines de inferência local (LLM 3.0.0):** interface comum e registo de engines com seleção explícita (sem AUTO nem fallback silencioso): llama.cpp (referência, padrão inalterado), ik_llama.cpp, BitNet apenas via ik_llama.cpp `iq2_bn_r4`, Pithos, Prism/Bonsai e OpenVINO GenAI experimentais; Strata documentado como inviável no hardware-alvo, sem adaptador fictício.
-- **Hardware e presets:** deteção CPU/flags/RAM/NUMA/GPU/VRAM/CUDA e presets AVX2 legacy, modern, low latency, throughput, low VRAM, Pascal, híbrido, multi-GPU e custom; Skylake nunca ativa AVX-512/VNNI/AMX.
+- **Hardware e presets:** deteção CPU/flags/RAM/NUMA/GPU/VRAM/CUDA e presets AVX2 legacy, modern, low latency, throughput, low VRAM, Pascal, híbrido, multi-GPU e custom; o Skylake cliente do i5-6500T não ativa AVX-512/VNNI/AMX.
 - **Painel:** configuração de engine/dispositivo/preset/batch/KV/prompt cache/repacking/speculative/limites/keep-alive, indicadores de engines e hardware, perfis por (modelo, engine) e LLM Benchmark Lab com auto-tuning apenas recomendatório.
 - **Resiliência e medições:** fallback explícito e identificado, cancelamento de geração, keep-alive e monitoramento periódico de RAM e VRAM NVIDIA para subprocessos. O monitor não é teto rígido; OpenVINO em processo recusa limites. O benchmark mede TTFT via streaming quando suportado e compara configurações efetivamente executadas.
 - **Registos de modelos:** serviço como fonte canónica; catálogo do painel e registo unificado espelham `compatible_engines` (inclui Qwen3 0.6B no catálogo).

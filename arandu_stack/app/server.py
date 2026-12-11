@@ -16,7 +16,7 @@ from logs import LogStore, SOURCES, LOGGER
 from request_traces import TraceStore
 from admission import Gate, Busy
 
-APP_VERSION = '11.4.8'
+APP_VERSION = '11.5.0'
 
 async def read_limited(content, limit):
     """Read to EOF: StreamReader.read(n) may return only the first network chunk."""
@@ -326,11 +326,17 @@ def create_app(data_dir, local=False):
                     'reason':'Fonte não verificada; pinagem pendente' if not item.get('downloadable') else 'Serviço parado ou indisponível; instalação explícita inicia o módulo.'}
                     for item in list_models('llm')],
                     'resident_policy':configured_policy,'is_model_loaded':False,'model_ready':False,'load_state':'stopped'}
-            return web.json_response({'resident_policy':configured_policy,**result,'profiles':manager.llm_profiles,'configured_model':manager.config['llm']['llm_model']})
-        if action not in {'install','apply'}:raise ValueError('Ação LLM inválida')
+            return web.json_response({'resident_policy':configured_policy,**result,'profiles':manager.llm_profiles,'configured_model':manager.config['llm']['llm_model'],'configured_engine':manager.config['llm'].get('llm_engine','llama.cpp')})
+        if action not in {'install','apply','benchmark','autotune'}:raise ValueError('Ação LLM inválida')
         if request.method!='POST':raise web.HTTPMethodNotAllowed(request.method,['POST'])
         body=await request.json()
         if type(body) is not dict:raise ValueError('Objeto JSON obrigatório')
+        if action in {'benchmark','autotune'}:
+            if body.get('confirm') is not True:raise ValueError('Confirmação explícita necessária')
+            if (await manager.status('llm'))['state']!='started':raise ValueError('Ative o módulo LLM antes do benchmark')
+            return web.json_response(await model_request('llm','/infer',
+                {'action':action,'llm_model':manager.config['llm']['llm_model'],
+                 'repetitions':body.get('repetitions',1),'objective':body.get('objective','balance')}))
         model=resolve_legacy_id(body.get('model'))
         if model not in model_ids('llm', downloadable_only=False):raise ValueError('Modelo LLM inválido')
         item = get_model(model)
@@ -347,7 +353,7 @@ def create_app(data_dir, local=False):
             if (await manager.status('llm'))['state']!='started':raise ValueError('Ative ou instale o módulo LLM antes de aplicar um modelo')
             old=dict(manager.config['llm'])
             old_profiles=json.loads(json.dumps(manager.llm_profiles))
-            saved_profile=manager.llm_profiles.get(model,{}) if model!=old['llm_model'] else {}
+            engine_req=body.get('options',{}).get('llm_engine',old.get('llm_engine','llama.cpp'));saved_profile=manager.llm_profiles.get(f'{model}@{engine_req}',manager.llm_profiles.get(model,{})) if model!=old['llm_model'] else {}
             candidate=validate_options('llm',{**old,**saved_profile,
                 **({'contract_version':2} if model!='tucano' else {}),**body.get('options',{}),'llm_model':model},manager.data)
             if candidate['enabled']!=old['enabled']:raise ValueError('Use Ativar/Desativar para mudar enabled')
@@ -355,7 +361,7 @@ def create_app(data_dir, local=False):
             generation={k:candidate[k] for k in ('threads','context_size','max_tokens','temperature')}
             try:
                 policy=candidate.get('resident_policy','LAZY')
-                result=await model_request('llm','/infer',{'action':'apply','llm_model':model,'generation':generation,'contract_version':candidate['contract_version'],'resident_policy':policy})
+                engine_fields={k:candidate[k] for k in candidate if k.startswith('llm_') and k!='llm_model'};result=await model_request('llm','/infer',{'action':'apply','llm_model':model,'generation':generation,'contract_version':candidate['contract_version'],'resident_policy':policy,**engine_fields})
                 if result.get('model')!=model:
                     raise ValueError('O serviço não confirmou a identidade do modelo solicitado')
                 if policy=='RESIDENT' and (result.get('loaded') is not True or result.get('integrity_verified') is not True):
@@ -371,7 +377,8 @@ def create_app(data_dir, local=False):
                 manager.llm_profiles=old_profiles
                 try:
                     await model_request('llm','/infer',{'action':'apply','llm_model':old['llm_model'],
-                        'generation':{k:old[k] for k in ('threads','context_size','max_tokens','temperature')},'contract_version':old['contract_version']})
+                        'generation':{k:old[k] for k in ('threads','context_size','max_tokens','temperature')},'contract_version':old['contract_version'],
+                        **{k:old[k] for k in old if k.startswith('llm_') and k!='llm_model'}})
                     manager.save()
                 except Exception:LOGGER.exception('Falha ao restaurar configuração LLM')
                 raise

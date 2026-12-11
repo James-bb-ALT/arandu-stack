@@ -1,4 +1,4 @@
-# Arandu LLM 2.0.0
+# Arandu LLM 2.1.0
 
 Resolvedor passivo de fallback PT-BR. Contrato v2 tipado de operações, parâmetros e evidências; conversa geral sem ferramentas. O HA recompõe o plano, valida permissões, capacidades e estado atual e continua único executor. Não interpreta parâmetros como serviços, URLs, código ou templates.
 

@@ -11,6 +11,8 @@ import time
 from .contracts import candidates, digest
 from .models import MODELS, installed, install, model_path, validate_generation
 from .adapter import Llama, LlmOutputError
+from .engine import EngineConfig, EngineRegistry, validate_model_engine
+from .hardware import detect_hardware, preset_config, recommend_preset
 from .inference_slot import inference_slot
 from .semantic_context import resolve_device, decomposition, clearly_conversational
 
@@ -129,6 +131,20 @@ def create_app(root, executable=None, threads=2, runtime_settings=None):
         "warmup_task": None,
     }
     lock, tasks = asyncio.Lock(), set()
+    _hardware_cache = {}
+    def hardware_info():
+        if 'info' not in _hardware_cache:
+            try:
+                hw = detect_hardware()
+                _hardware_cache['info'] = hw
+                _hardware_cache['dict'] = {**hw.to_dict(),
+                    'recommended_preset': recommend_preset(hw),
+                    'presets': {name: preset_config(name, hw).to_dict() for name in
+                                ('cpu_legacy_avx2','cpu_modern','cpu_low_latency','cpu_max_throughput',
+                                 'low_vram_gpu','nvidia_pascal','hybrid_cpu_gpu','multi_gpu','custom')}}
+            except Exception:
+                _hardware_cache['dict'] = {'warnings': ['hardware_detection_failed']}
+        return _hardware_cache['dict']
 
     @web.middleware
     async def boundary(request, handler):
@@ -217,7 +233,7 @@ def create_app(root, executable=None, threads=2, runtime_settings=None):
         return True, round((time.perf_counter() - t0) * 1000, 3)
 
     async def status(request):
-        proc_alive = adapter.process is not None and adapter.process.returncode is None
+        proc_alive = adapter.is_loaded() if hasattr(adapter,'is_loaded') else bool(adapter.process and adapter.process.returncode is None and adapter.active_model)
         runtime_ok = bool(executable and Path(executable).is_file())
         if residency["resident_policy"] == "OFF":
             effective_state = "off"
@@ -237,7 +253,7 @@ def create_app(root, executable=None, threads=2, runtime_settings=None):
                 verified = key in getattr(adapter, '_verified_disk_weights', {})
             rows.append({'id':key,**info,'installed':present,'weights_installed':present,
                 'weights_verified':verified,'runtime_available':runtime_ok,
-                'available':present and runtime_ok,
+                'available':present and runtime_ok,'compatible_engines':info.get('compatible_engines',[]),
                 'loaded':loaded,'model_loaded':loaded,'model_ready':loaded and effective_state=='ready',
                 'integrity_verified':verified,'selected':key==configured,
                 'reason':None if present else 'Pesos ausentes; instalação explícita necessária'})
@@ -257,7 +273,11 @@ def create_app(root, executable=None, threads=2, runtime_settings=None):
             'process_rss_mb':_process_rss_mb(pid),'available_memory_mb':_available_memory_mb(),
             'preload_attempted':residency['preload_attempted'],'preload_success':residency['preload_success'],
             'recoveries_count':residency['recoveries_count'],'cold_start_last_request':residency['cold_start_last_request'],
-            'contract_version':adapter.settings.get('contract_version',1),"busy": lock.locked(), "threads": adapter.threads})
+            'contract_version':adapter.settings.get('contract_version',1),"busy": lock.locked(), "threads": adapter.threads,
+            'configured_engine':adapter.settings.get('llm_engine','llama.cpp'),
+            'active_engine':getattr(adapter,'active_engine',None),
+            'engine_config':adapter.engine_config().as_dict() if hasattr(adapter,'engine_config') else {'engine_id':adapter.settings.get('llm_engine','llama.cpp')},
+            'engines':EngineRegistry.list_engines(executables={'llama.cpp':executable}),'hardware':hardware_info()})
 
     async def infer(request):
         received=time.perf_counter()
@@ -267,12 +287,28 @@ def create_app(root, executable=None, threads=2, runtime_settings=None):
         action = body.get("action", "llm")
         selected=body.get('llm_model',adapter.settings.get('llm_model',KEY))
         if selected not in MODELS:raise ValueError('Modelo LLM desconhecido')
+        if action=='abort_generation':
+            return web.json_response(await adapter.abort_generation())
+        if action=='engine_status':
+            return web.json_response({'configured_engine':adapter.settings.get('llm_engine','llama.cpp'),
+                'active_engine':getattr(adapter,'active_engine',None),'engine_config':adapter.engine_config().as_dict() if hasattr(adapter,'engine_config') else {'engine_id':adapter.settings.get('llm_engine','llama.cpp')},
+                'engines':EngineRegistry.list_engines(executables={'llama.cpp':executable}),'hardware':hardware_info()})
         if lock.locked() or tasks:
             return web.json_response({"error": "Serviço ocupado"}, status=429)
         enqueued=time.perf_counter()
         async def work():
             if action=='install':
                 async with lock:return await asyncio.to_thread(install,root,selected)
+            if action=='install_engine':
+                # Native engine artifacts are operator-pinned; never download
+                # or replace them implicitly from an inference request.
+                engine_id=body.get('llm_engine',adapter.settings.get('llm_engine','llama.cpp'))
+                rows=EngineRegistry.list_engines(executables={'llama.cpp':executable})
+                row=next((r for r in rows if r['engine_id']==engine_id),None)
+                if row is None:raise ValueError('Engine LLM desconhecida')
+                if not row['installed']:
+                    raise ValueError(f"{row['name']} não instalado; instale o artefacto pinado explicitamente")
+                return {'engine':engine_id,'installed':True,'version':row['pinned_version']}
             slot_timings = {}
             async with lock:
                 service_acquired = time.perf_counter()
@@ -290,15 +326,23 @@ def create_app(root, executable=None, threads=2, runtime_settings=None):
                         requested_policy=body.get("resident_policy", old_policy)
                         if requested_policy not in RESIDENCY_POLICIES:
                             raise ValueError("Política de RAM do LLM inválida")
-                        runtime_ok = bool(executable and Path(executable).is_file())
+                        from .engine import resolve_executable as _resolve_engine_executable
+                        _cfg_probe=Llama(root,executable,adapter.threads,settings={**adapter.settings,**{k:v for k,v in body.items() if k.startswith('llm_') and k!='llm_model'}})
+                        runtime_ok = bool(_resolve_engine_executable(_cfg_probe.engine_config(),executable)) or _cfg_probe.engine_config().engine_id=='openvino'
                         try:
                             if action=='apply':
                                 generation=validate_generation(body.get('generation',{}))
-                                adapter.settings.update(generation,llm_model=selected,contract_version=body.get('contract_version',2))
+                                engine_fields={k:v for k,v in body.items() if k.startswith('llm_') and k!='llm_model'}
+                                engine_fields.update(body.get('engine_config') or {})
+                                candidate_settings={**adapter.settings,**generation,**engine_fields,
+                                    'llm_model':selected,'contract_version':body.get('contract_version',2)}
+                                probe=Llama(root,executable,adapter.threads,settings=candidate_settings)
+                                cfg=probe.engine_config();validate_model_engine(selected,cfg.engine_id,MODELS[selected])
+                                adapter.settings.update(generation,**engine_fields,llm_model=selected,contract_version=body.get('contract_version',2))
                                 if type(adapter.settings['contract_version']) is not int or adapter.settings['contract_version'] not in (1,2):raise ValueError('Contrato LLM inválido')
                                 adapter.threads=generation.get('threads',adapter.threads)
                                 profile={k:(adapter.threads if k=='threads' else adapter.settings[k]) for k in ('threads','context_size','max_tokens','temperature')}
-                                profiles=dict(adapter.settings.get('profiles',{}));profiles[selected]=profile
+                                profiles=dict(adapter.settings.get('profiles',{}));profiles[f"{selected}@{adapter.settings.get('llm_engine','llama.cpp')}"]=profile;profiles[selected]=profile
                                 adapter.settings['profiles']=profiles
                                 residency["resident_policy"] = requested_policy
                             if requested_policy == "OFF" and action == "apply":
@@ -307,7 +351,7 @@ def create_app(root, executable=None, threads=2, runtime_settings=None):
                                 residency["loaded_since"] = None
                                 return {'loaded':False,'model_loaded':False,'model_ready':False,'model':selected,'load_ms':0.0,
                                         'integrity_verified':False,'weights_installed':installed(root,selected),'weights_verified':False,
-                                        'runtime_available':runtime_ok,'resident_policy':'OFF','load_state':'off'}
+                                        'runtime_available':runtime_ok,'resident_policy':'OFF','load_state':'off','engine':adapter.settings.get('llm_engine','llama.cpp')}
                             if requested_policy == "LAZY" and action == "apply" and body.get("preload") is not True:
                                 verified, integrity_check_ms = await asyncio.to_thread(_verify_weights_on_disk, selected)
                                 proc_alive = adapter.process is not None and adapter.process.returncode is None
@@ -316,14 +360,14 @@ def create_app(root, executable=None, threads=2, runtime_settings=None):
                                     return {'loaded':True,'model_loaded':True,'model_ready':True,'model':selected,'load_ms':0.0,
                                             'integrity_check_ms':integrity_check_ms,'integrity_verified':verified,
                                             'weights_installed':True,'weights_verified':verified,'runtime_available':runtime_ok,
-                                            'resident_policy':'LAZY','load_state':'ready'}
+                                            'resident_policy':'LAZY','load_state':'ready','engine':adapter.settings.get('llm_engine','llama.cpp')}
                                 await adapter.unload()
                                 residency["load_state"] = "unloaded"
                                 residency["loaded_since"] = None
                                 return {'loaded':False,'model_loaded':False,'model_ready':False,'model':selected,'load_ms':0.0,
                                         'integrity_check_ms':integrity_check_ms,'integrity_verified':verified,
                                         'weights_installed':True,'weights_verified':verified,'runtime_available':runtime_ok,
-                                        'resident_policy':'LAZY','load_state':'unloaded'}
+                                        'resident_policy':'LAZY','load_state':'unloaded','engine':adapter.settings.get('llm_engine','llama.cpp')}
                             avail = _available_memory_mb()
                             if avail is not None and (avail - _estimated_footprint_mb(root, selected)) < MIN_HEADROOM_MB:
                                 residency["load_state"] = "degraded"
@@ -338,7 +382,7 @@ def create_app(root, executable=None, threads=2, runtime_settings=None):
                             return {'loaded':True,'model_loaded':True,'model_ready':True,'model':selected,'load_ms':load_ms,
                                     'integrity_check_ms':adapter.last_integrity_ms,'integrity_verified':True,
                                     'weights_installed':True,'weights_verified':True,'runtime_available':runtime_ok,
-                                    'resident_policy':residency['resident_policy'],'load_state':'ready'}
+                                    'resident_policy':residency['resident_policy'],'load_state':'ready','engine':adapter.settings.get('llm_engine','llama.cpp')}
                         except BaseException:
                             adapter.settings=old_settings;adapter.threads=old_threads;residency["resident_policy"]=old_policy
                             residency["load_state"] = "off" if old_policy == "OFF" else ("ready" if (adapter.process is not None and adapter.process.returncode is None and adapter.active_model) else "unloaded")
@@ -346,6 +390,77 @@ def create_app(root, executable=None, threads=2, runtime_settings=None):
                                 try:await ensure(adapter,previous)
                                 except Exception:pass
                             raise
+                    if action in {'benchmark','autotune'}:
+                        from .structured import ensure
+                        from .benchmark import (BenchmarkHistory, BenchmarkMetadata,
+                            BenchmarkRunner, EngineOutcome, default_scenarios,
+                            json_validity_evaluator, prompt_size_scenarios,
+                            ptbr_lexical_evaluator, tool_call_evaluator,
+                            voice_command_scenarios)
+                        from .engine import EngineRegistry
+                        cfg=adapter.engine_config()
+                        validate_model_engine(selected,cfg.engine_id,MODELS[selected])
+                        await ensure(adapter,selected)
+                        engine=EngineRegistry.create(root,cfg,default_executable=executable)
+                        if cfg.engine_id=='openvino':
+                            engine=adapter.openvino_engine
+                        else:
+                            engine.endpoint=f'http://127.0.0.1:{adapter.port}'
+                            engine.active_model=selected
+                        async def call(request):
+                            result=await engine.generate(
+                                [{'role':'user','content':request.prompt}],
+                                max_tokens=request.max_tokens,
+                                temperature=request.scenario.temperature)
+                            return EngineOutcome(text=result.text,
+                                prompt_tokens=result.prompt_tokens,
+                                generated_tokens=result.generated_tokens,
+                                ttft_s=result.first_token_ms/1000 if result.first_token_ms is not None else None,
+                                total_s=result.total_ms/1000,
+                                tool_calls=tuple(result.tool_calls),
+                                finish_reason=result.finish_reason)
+                        sizes=body.get('prompt_sizes')
+                        scenarios=(prompt_size_scenarios(sizes)+voice_command_scenarios()
+                                   if isinstance(sizes,list) and sizes else default_scenarios())
+                        repetitions=body.get('repetitions',1)
+                        if type(repetitions) is not int or not 1<=repetitions<=5:
+                            raise ValueError('repetitions deve ficar entre 1 e 5')
+                        hw=hardware_info()
+                        metadata=BenchmarkMetadata(engine=cfg.engine_id,model=selected,
+                            quantization=MODELS[selected].get('quantization'),
+                            hardware=str((hw.get('cpu') or {}).get('model') or 'unknown'),
+                            engine_version=engine.capabilities.pinned_version,
+                            origin='physical_engine_callable',
+                            extra={'config':cfg.as_dict(),'hardware':hw})
+                        runner=BenchmarkRunner(call,metadata,evaluators={
+                            'json':json_validity_evaluator,'tool_call':tool_call_evaluator,
+                            'ptbr':ptbr_lexical_evaluator})
+                        report=await runner.run(scenarios,repetitions=repetitions,
+                            warmup_repetitions=body.get('warmup_repetitions',0),
+                            cold_start=bool(body.get('cold_start',False)))
+                        history=BenchmarkHistory(Path(root)/'llm-benchmark-history.json')
+                        await asyncio.to_thread(history.append,report)
+                        result=report.to_dict()
+                        if action=='autotune':
+                            from .autotune import (CandidateConfig, SearchSpace,
+                                generate_candidates, measurement_from_benchmark, recommend)
+                            candidate=CandidateConfig(engine=cfg.engine_id,model=selected,
+                                threads=cfg.threads,batch_size=cfg.batch_size,
+                                ubatch_size=cfg.micro_batch_size,
+                                quantization=MODELS[selected].get('quantization'),
+                                repacking=cfg.tensor_repacking,kv_cache_type=cfg.kv_cache_type,
+                                prompt_cache=cfg.prompt_cache,
+                                speculative=cfg.speculative_mode!='off',device=cfg.device,
+                                context_size=cfg.context_size)
+                            objective=body.get('objective','balance')
+                            rec=recommend([measurement_from_benchmark(report,candidate)],objective)
+                            space=SearchSpace(engines=(cfg.engine_id,),models=(selected,),
+                                threads=tuple(sorted({1,2,4,cfg.threads})),
+                                devices=(cfg.device,))
+                            result['autotune']={'objective':objective,'applied':False,
+                                'recommendation':rec.to_dict() if hasattr(rec,'to_dict') else str(rec),
+                                'candidates':[c.to_dict() for c in generate_candidates(space,max_candidates=32)]}
+                        return result
                     if action=='llm_compare':
                         models=body.get('models')
                         if type(models) is not list or not 1<=len(models)<=2 or len(set(models))!=len(models) or any(k not in MODELS for k in models):
@@ -466,13 +581,14 @@ def main():
     parser.add_argument("--threads", type=int, choices=range(1, 5), default=2)
     parser.add_argument('--model',choices=MODELS,default='tucano')
     parser.add_argument('--contract-version',type=int,choices=(1,2),default=2)
+    parser.add_argument('--engine',default='llama.cpp')
     parser.add_argument("--llama-server", default=os.environ.get("ARANDU_LLAMA_SERVER") or shutil.which("llama-server"))
     args = parser.parse_args()
     if args.command == "install":
         install(args.models,args.model)
     else:
         from aiohttp import web
-        web.run_app(create_app(args.models, args.llama_server, args.threads,runtime_settings={'llm_model':args.model,'contract_version':args.contract_version}), host="127.0.0.1", port=PORT, access_log=None)
+        web.run_app(create_app(args.models, args.llama_server, args.threads,runtime_settings={'llm_model':args.model,'contract_version':args.contract_version,'llm_engine':args.engine}), host="127.0.0.1", port=PORT, access_log=None)
 
 if __name__ == "__main__":
     main()

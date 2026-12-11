@@ -27,7 +27,7 @@ DEFAULTS = {
             'auto_gain_control': False, 'agc_gain_db': 0.0, 'echo_cancellation': False,
             'nemotron_streaming_profile': 'balanced'},
     'decision': {'enabled': False, 'auto_download': False, 'threads': 2, 'threshold': .8, 'min_margin': .08, 'algorithm': 'structured-v3', 'model':'e5-small', 'backend':'cpu', 'resident_policy': 'RESIDENT', 'auto_resolve_level': 'conservative'},
-    'llm': {'enabled': False, 'auto_download': False, 'threads': 2, 'context_size': 4096, 'max_tokens': 384, 'temperature': 0.0, 'llm_model':'tucano', 'contract_version':2, 'resident_policy': 'LAZY'},
+    'llm': {'enabled': False, 'auto_download': False, 'threads': 2, 'context_size': 4096, 'max_tokens': 384, 'temperature': 0.0, 'llm_model':'tucano', 'contract_version':2, 'resident_policy': 'LAZY', 'llm_engine':'llama.cpp','llm_device':'cpu','llm_preset':'custom','llm_batch_size':2048,'llm_micro_batch_size':512,'llm_gpu_layers':0,'llm_kv_cache_type':'f16','llm_prompt_cache':False,'llm_tensor_repacking':False,'llm_speculative_mode':'off','llm_ram_limit_mb':0,'llm_vram_limit_mb':0,'llm_keep_alive_seconds':0},
     'tts': {'enabled': False, 'voice': 'pt_BR-arandu-medium', 'auto_download': False, 'max_chars': 3000,
             'resident_policy': 'RESIDENT',
             'cpu_threads': 2, 'pocket_enabled': False, 'pocket_preload': False,
@@ -66,8 +66,10 @@ def validate_options(key, options, data=Path('/data')):
             valid = isinstance(value, str) and len(value) <= 1024 and not any(ord(c) < 32 for c in value)
         if not valid:
             raise ValueError('Valor inválido: ' + name)
-        if name in {'threads', 'cpu_threads', 'pocket_threads'} and not 1 <= value <= 4:
-            raise ValueError('Threads deve ficar entre 1 e 4')
+        if name in {'threads', 'cpu_threads', 'pocket_threads'}:
+            limit = 64 if key == 'llm' and name == 'threads' else 4
+            if not 1 <= value <= limit:
+                raise ValueError(f'Threads deve ficar entre 1 e {limit}')
         if name == 'trigger_level' and not 1 <= value <= 20:
             raise ValueError('Trigger level deve ficar entre 1 e 20')
     merged = {**DEFAULTS[key], **options}
@@ -75,6 +77,17 @@ def validate_options(key, options, data=Path('/data')):
         raise ValueError('Contrato legado exige Tucano')
     if key == 'llm' and merged.get('resident_policy') not in {'RESIDENT', 'LAZY', 'OFF'}:
         raise ValueError('Política de RAM do LLM inválida')
+    if key == 'llm':
+        if merged.get('llm_engine') not in {'llama.cpp','ik_llama.cpp','bitnet','pithos','prism','openvino'}:
+            raise ValueError('Engine LLM inválida ou indisponível (Strata não é selecionável)')
+        if merged.get('llm_micro_batch_size', 512) > merged.get('llm_batch_size', 2048):
+            raise ValueError('Micro batch não pode exceder batch size')
+        if merged.get('llm_device') == 'cpu' and merged.get('llm_gpu_layers'):
+            raise ValueError('GPU layers exige dispositivo GPU/híbrido')
+        if merged.get('llm_tensor_repacking') and (merged.get('llm_engine') not in {'ik_llama.cpp','bitnet'} or merged.get('llm_device') != 'cpu'):
+            raise ValueError('Tensor repacking só existe no ik_llama.cpp/BitNet em CPU-only')
+        if merged.get('contract_version') == 1 and merged.get('llm_engine') != 'llama.cpp':
+            raise ValueError('Contrato legado só suporta llama.cpp')
     if key == 'stt' and merged.get('resident_policy') not in {'RESIDENT', 'LAZY', 'OFF'}:
         raise ValueError('Política de RAM do STT inválida')
     if key == 'tts' and merged.get('resident_policy') not in {'RESIDENT', 'LAZY', 'OFF'}:
@@ -187,13 +200,13 @@ class ModuleManager:
                 policy=json.loads(self.llm_policy_file.read_text(encoding='utf-8'))
                 if (type(policy) is not dict or policy.get('version')!=1 or resolve_legacy_id(policy.get('llm_model')) not in allowed_llm
                         or type(policy.get('contract_version')) is not int or policy['contract_version'] not in (1,2)
-                        or type(policy.get('profiles')) is not dict or {resolve_legacy_id(k) for k in policy['profiles']}-allowed_llm):
+                        or type(policy.get('profiles')) is not dict or {resolve_legacy_id(k.split('@')[0]) for k in policy['profiles']}-allowed_llm):
                     raise ValueError('Política LLM inválida')
                 for model,profile in policy['profiles'].items():
                     if type(profile) is not dict or set(profile)-{'threads','context_size','max_tokens','temperature'}:
                         raise ValueError('Perfil LLM inválido')
                     checked=validate_options('llm',{**self.config['llm'],**profile},data)
-                    self.llm_profiles[resolve_legacy_id(model)]={k:checked[k] for k in ('threads','context_size','max_tokens','temperature')}
+                    self.llm_profiles[resolve_legacy_id(model.split('@')[0]) + ('@'+model.split('@',1)[1] if '@' in model else '')]={k:checked[k] for k in ('threads','context_size','max_tokens','temperature')}
                 resolved_model = resolve_legacy_id(policy['llm_model'])
                 if policy['contract_version']==1 and resolved_model!='tucano':raise ValueError('Contrato legado exige Tucano')
                 self.config['llm'].update(llm_model=resolved_model,contract_version=policy['contract_version'])
@@ -211,7 +224,7 @@ class ModuleManager:
         self.data.mkdir(parents=True, exist_ok=True)
         compatible = copy.deepcopy(self.config)
         model=compatible['llm'].pop('llm_model');version=compatible['llm'].pop('contract_version')
-        self.llm_profiles[model]={k:compatible['llm'][k] for k in ('threads','context_size','max_tokens','temperature')}
+        profile={k:compatible['llm'][k] for k in ('threads','context_size','max_tokens','temperature')};self.llm_profiles[model]=profile;self.llm_profiles[f"{model}@{compatible['llm'].get('llm_engine','llama.cpp')}"]=profile
         llm_temp=self.llm_policy_file.with_suffix('.tmp')
         llm_temp.write_text(json.dumps({'version':1,'llm_model':model,'contract_version':version,'profiles':self.llm_profiles})+'\n',encoding='utf-8')
         llm_temp.replace(self.llm_policy_file)
@@ -246,7 +259,7 @@ class ModuleManager:
         # enabled is controlled only by start/stop so persisted state matches lifecycle.
         base={**self.config[key]}
         if key=='llm' and options.get('llm_model',base['llm_model'])!=base['llm_model']:
-            base.update(self.llm_profiles.get(options['llm_model'],{}))
+            base.update(self.llm_profiles.get(f"{options['llm_model']}@{options.get('llm_engine',base.get('llm_engine','llama.cpp'))}",self.llm_profiles.get(options['llm_model'],{})))
         merged = validate_options(key, {**base, **options}, self.data)
         if merged['enabled'] != self.config[key]['enabled']:
             raise ValueError('Use Ativar/Desativar para mudar enabled')
@@ -276,7 +289,7 @@ class ModuleManager:
         worker_options={**self.config[key]}
         if key=='llm':
             profiles=copy.deepcopy(self.llm_profiles)
-            profiles[self.config[key]['llm_model']]={k:self.config[key][k] for k in ('threads','context_size','max_tokens','temperature')}
+            prof={k:self.config[key][k] for k in ('threads','context_size','max_tokens','temperature')};profiles[self.config[key]['llm_model']]=prof;profiles[f"{self.config[key]['llm_model']}@{self.config[key].get('llm_engine','llama.cpp')}"]=prof
             worker_options['profiles']=profiles
         (directory / 'options.json').write_text(json.dumps(worker_options), encoding='utf-8')
         environment = {k: v for k, v in os.environ.items() if k not in {'SUPERVISOR_TOKEN','HASSIO_TOKEN','HA_TOKEN','HASS_TOKEN','HF_TOKEN'}}

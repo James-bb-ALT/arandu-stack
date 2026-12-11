@@ -41,6 +41,20 @@ MODELS = {
 
 ALIASES = {'qwen3-0.6b': 'qwen3'}
 
+# Canonical model metadata for multi-backend validation.  The service registry
+# is the source of truth; panel/registry catalogues mirror these fields.
+_MODEL_ENGINE_META = {
+    'tucano': ('qwen2', 'Q4_K_M', ('llama.cpp', 'ik_llama.cpp')),
+    'qwen3': ('qwen3', 'Q8_0', ('llama.cpp', 'ik_llama.cpp')),
+    'lfm2.5-1.2b': ('lfm2', 'Q4_0', ('llama.cpp', 'ik_llama.cpp', 'pithos')),
+    'lfm3-1.7b': ('lfm3', 'Q4_0', ('llama.cpp', 'ik_llama.cpp', 'pithos')),
+    'qwen3-1.7b': ('qwen3', 'Q4_K_M', ('llama.cpp', 'ik_llama.cpp')),
+}
+for _key, (_arch, _quant, _engines) in _MODEL_ENGINE_META.items():
+    MODELS[_key].update(format='gguf', architecture=_arch, quantization=_quant,
+                        compatible_engines=list(_engines))
+
+
 
 def resolve_model_key(key):
     return ALIASES.get(key, key)
@@ -52,7 +66,7 @@ def validate_generation(value):
     for k,v in value.items():
         if k=='temperature':
             if type(v) not in (int,float) or not math.isfinite(v) or not 0<=v<=1:raise ValueError('Temperatura inválida')
-        elif type(v) is not int or (k=='threads' and not 1<=v<=4) or (k=='context_size' and v not in (2048,4096,8192)) or (k=='max_tokens' and not 64<=v<=512):
+        elif type(v) is not int or (k=='threads' and not 1<=v<=64) or (k=='context_size' and v not in (2048,4096,8192)) or (k=='max_tokens' and not 64<=v<=512):
             raise ValueError('Limite de geração inválido')
     return dict(value)
 

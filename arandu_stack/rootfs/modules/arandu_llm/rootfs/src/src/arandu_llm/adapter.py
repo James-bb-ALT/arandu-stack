@@ -168,21 +168,68 @@ def completion_schema(catalog, ids):
 
 
 class Llama:
+    """Resident-process holder; engine selection is explicit in settings.
+
+    Historical name retained for retrocompatibility.  The actual backend is
+    described by arandu_llm.engine.EngineConfig (default llama.cpp).
+    """
     def __init__(self, root: Path, executable: str | None, threads=2, settings=None):
         self.root, self.executable, self.threads = root, executable, threads
         self.process = None
         self.port = None
         self.active_model = None
+        self.active_engine = None
+        self.openvino_engine = None
+        self._abort_requested = False
         self.phase = "loading"
-        self.settings = {'context_size': 4096, 'temperature': 0.0, 'max_tokens': 192, **(settings or {})}
+        self.settings = {'context_size': 4096, 'temperature': 0.0, 'max_tokens': 192,
+                         'llm_engine': 'llama.cpp', 'llm_device': 'cpu', **(settings or {})}
+
+    def engine_config(self):
+        from .engine import EngineConfig
+        data = {k: v for k, v in self.settings.items()
+                if k.startswith('llm_') or k in {'threads', 'context_size'}}
+        data.setdefault('threads', self.threads)
+        data.setdefault('context_size', self.settings.get('context_size', 4096))
+        # Panel names for the advanced fields.
+        for panel, canonical in {
+            'llm_batch_size': 'batch_size', 'llm_micro_batch_size': 'micro_batch_size',
+            'llm_gpu_layers': 'gpu_layers', 'llm_kv_cache_type': 'kv_cache_type',
+            'llm_prompt_cache': 'prompt_cache',
+            'llm_tensor_repacking': 'tensor_repacking',
+            'llm_speculative_mode': 'speculative_mode',
+            'llm_ram_limit_mb': 'ram_limit_mb',
+            'llm_vram_limit_mb': 'vram_limit_mb',
+            'llm_keep_alive_seconds': 'keep_alive_seconds',
+            'llm_preset': 'preset', 'llm_device': 'device',
+        }.items():
+            if panel in self.settings:
+                data[canonical] = self.settings[panel]
+        return EngineConfig.from_mapping(data)
+
+    def is_loaded(self):
+        if self.active_engine == 'openvino':
+            return bool(self.openvino_engine and self.openvino_engine.pipeline is not None and self.active_model)
+        return bool(self.process and self.process.returncode is None and self.active_model)
+
+    async def abort_generation(self):
+        self._abort_requested = True
+        if self.openvino_engine is not None:
+            await self.openvino_engine.abort_generation()
+        return {'aborted': True, 'engine': self.active_engine or self.settings.get('llm_engine', 'llama.cpp')}
+
 
     async def unload(self):
+        if self.openvino_engine is not None:
+            await self.openvino_engine.unload_model()
+            self.openvino_engine = None
         if self.process and self.process.returncode is None:
             self.process.kill()
             await self.process.wait()
         self.process = None
         self.port = None
         self.active_model = None
+        self.active_engine = None
 
     async def infer(self, payload, catalog):
         version=payload.get('contract_version',self.settings.get('contract_version',1))
@@ -195,6 +242,8 @@ class Llama:
             except BaseException:
                 if self.phase=='inference':await self.unload()
                 raise
+        if self.settings.get('llm_engine','llama.cpp') != 'llama.cpp':
+            raise ValueError('Contrato legado só suporta llama.cpp; use contrato v2 para outras engines')
         if self.active_model not in (None,'tucano'):
             await self.unload()
         self.active_model='tucano'

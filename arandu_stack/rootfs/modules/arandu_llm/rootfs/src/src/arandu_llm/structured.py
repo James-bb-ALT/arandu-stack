@@ -10,6 +10,7 @@ import time
 
 from .automation_contract import analyze, schema, validate, clarification, ACTIONS
 from .models import MODELS, model_path, validate_generation
+from .engine import build_command, resolve_executable, validate_model_engine, EngineError
 from .contracts import digest
 
 SYSTEM = ('Arandu, PT-BR. Retorne JSON v2 compacto, sem texto fora do schema. Uma operação por cláusula, na ordem. '
@@ -21,10 +22,25 @@ SYSTEM = ('Arandu, PT-BR. Retorne JSON v2 compacto, sem texto fora do schema. Um
 async def ensure(adapter,key,*,rollback=True):
     started=time.perf_counter();adapter.last_integrity_ms=0.0
     if key not in MODELS:raise ValueError('Modelo LLM desconhecido')
-    if not adapter.executable or not Path(adapter.executable).is_file():raise ValueError('llama-server ausente')
+    config=adapter.engine_config()
+    validate_model_engine(key,config.engine_id,MODELS[key])
+    if config.engine_id=='openvino':
+        # IR models are not in the pinned GGUF catalogue yet; validate above
+        # normally refuses the pair explicitly instead of substituting GGUF.
+        from .engine import OpenVinoEngine
+        if adapter.is_loaded() and adapter.active_model==key and adapter.active_engine=='openvino':return 0.0
+        await adapter.unload()
+        engine=OpenVinoEngine(adapter.root,config)
+        await engine.load_model(key,{**MODELS[key],'path':str(adapter.root/key)})
+        adapter.openvino_engine=engine;adapter.active_model=key;adapter.active_engine='openvino';adapter.phase='ready'
+        return (time.perf_counter()-started)*1000
+    executable=resolve_executable(config,adapter.executable)
+    if not executable:raise EngineError('engine_not_installed',f'{config.engine_id} não instalado; artefacto pinado ausente')
     path=adapter.root/key/MODELS[key]['file']
     stat=path.stat();weights=(key,stat.st_size,stat.st_mtime_ns)
-    identity=weights+(adapter.threads,adapter.settings['context_size'])
+    identity=weights+(config.engine_id,config.device,adapter.threads,adapter.settings['context_size'],
+                      config.batch_size,config.micro_batch_size,config.gpu_layers,
+                      config.kv_cache_type,config.tensor_repacking,config.speculative_mode)
     verified=getattr(adapter,'verified_models',set())
     if weights not in verified:
         verification=time.perf_counter()
@@ -39,9 +55,8 @@ async def ensure(adapter,key,*,rollback=True):
         sock.bind(('127.0.0.1',0));port=sock.getsockname()[1]
     adapter.phase='loading'
     try:
-        adapter.process=await asyncio.create_subprocess_exec(adapter.executable,'-m',str(path),'--host','127.0.0.1',
-            '--port',str(port),'-t',str(adapter.threads),'-tb',str(adapter.threads),'--poll','0','--poll-batch','0',
-            '-c',str(adapter.settings['context_size']),'-ngl','0','--parallel','1','--jinja','--no-context-shift')
+        command=build_command(config,executable,path,port)
+        adapter.process=await asyncio.create_subprocess_exec(*command)
         adapter.port=port
         import aiohttp
         async with asyncio.timeout(90),aiohttp.ClientSession(trust_env=False) as session:
@@ -53,7 +68,7 @@ async def ensure(adapter,key,*,rollback=True):
                 except (aiohttp.ClientError,TimeoutError):pass
                 await asyncio.sleep(.1)
             else:raise TimeoutError('Carga GGUF excedeu limite')
-        adapter.active_model=key;adapter._model_identity=identity;adapter.phase='ready'
+        adapter.active_model=key;adapter.active_engine=config.engine_id;adapter._model_identity=identity;adapter.phase='ready'
         return (time.perf_counter()-started)*1000
     except BaseException as exc:
         await adapter.unload()
@@ -124,6 +139,17 @@ async def completion(adapter,request,*,cache_prompt=False):
     import aiohttp
     from .adapter import LlmOutputError
     started=time.perf_counter();first=None;content=[];size=0;finish=None;usage={};timings={}
+    adapter._abort_requested=False
+    if getattr(adapter,'active_engine',None)=='openvino' and getattr(adapter,'openvino_engine',None) is not None:
+        result=await adapter.openvino_engine.generate(request['messages'],
+            max_tokens=request.get('max_tokens',384),temperature=request.get('temperature',0.0))
+        total=(time.perf_counter()-started)*1000
+        return result.text,{'inference_ms':total,'first_token_ms':result.first_token_ms,
+            'prompt_tokens':result.prompt_tokens,'generated_tokens':result.generated_tokens,
+            'prompt_eval_ms':None,'decode_ms':None,'tokens_per_second':result.tokens_per_second,
+            'end_to_end_tokens_per_second':result.tokens_per_second,
+            'decode_tokens_per_second':result.tokens_per_second,
+            'prefix_cache_requested':bool(cache_prompt),'cached_prompt_tokens':None,'cache_hit':False}
     request={**request,'stream':True,'stream_options':{'include_usage':True},'cache_prompt':bool(cache_prompt)}
     async with aiohttp.ClientSession(trust_env=False,timeout=aiohttp.ClientTimeout(total=90)) as session:
         async with session.post(f'http://127.0.0.1:{adapter.port}/v1/chat/completions',json=request) as response:
@@ -237,10 +263,10 @@ async def infer(adapter,payload,catalog):
     adapter.phase='retrieval'
     analysis=analyze(text,catalog,context)
     key=payload.get('llm_model',adapter.settings.get('llm_model','tucano'))
-    profile=validate_generation(adapter.settings.get('profiles',{}).get(key,{}))
+    profiles=adapter.settings.get('profiles',{});profile=validate_generation(profiles.get(f"{key}@{adapter.settings.get('llm_engine','llama.cpp')}",profiles.get(key,{})))
     adapter.settings.update(profile)
     adapter.threads=profile.get('threads',adapter.threads)
-    base={'contract_version':2,'model':key,'catalog_fingerprint':digest(catalog),
+    base={'contract_version':2,'model':key,'engine':adapter.settings.get('llm_engine','llama.cpp'),'catalog_fingerprint':digest(catalog),
         'response_text':None,'confirmation_required':False,'load_ms':0,'inference_ms':0,'first_token_ms':None,
         'generated_tokens':0,'tokens_per_second':None,'memory_bytes':None,'cpu_ms':None,
         'mode':'clarification','repairs':[],

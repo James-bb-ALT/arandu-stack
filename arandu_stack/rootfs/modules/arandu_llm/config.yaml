@@ -1,6 +1,6 @@
 name: Arandu LLM
 slug: arandu_llm
-version: "2.0.0"
+version: "2.1.0"
 description: LLM 2.0 — planos tipados, parâmetros e contexto HA com Tucano e Qwen3 residentes
 url: https://github.com/jaimevictor/arandu-stack
 arch: [amd64]

@@ -254,8 +254,19 @@ async function renderLlmManager(){
       const inRam=result.is_model_loaded===true?'Sim':'Não';
       const rss=typeof result.process_rss_mb==='number'?' | RSS: '+Math.round(result.process_rss_mb)+' MiB':'';
       const state=result.load_state?' ('+result.load_state+')':'';
-      status.textContent='Configurado: '+result.configured_model+' | Política: '+policy+' | Modelo ativo: '+(result.active_model||'nenhum')+' | Em RAM: '+inRam+state+rss+'.';
+      status.textContent='Configurado: '+result.configured_model+' @ '+(result.configured_engine||'llama.cpp')+' | Política: '+policy+' | Ativo: '+(result.active_model||'nenhum')+' @ '+(result.active_engine||'nenhum')+' | Em RAM: '+inRam+state+rss+(result.hardware?.recommended_preset?' | Preset recomendado: '+result.hardware.recommended_preset:'')+'.';
       list.replaceChildren();
+      for(const engine of result.engines||[]){
+        const row=el('div',undefined,'setting-row');
+        row.append(el('span','Engine '+engine.name+' · '+engine.status+' · '+(engine.installed?'instalada':'não instalada')+' · '+engine.pinned_version+(engine.selectable?'':' · não selecionável')));
+        list.append(row);
+      }
+      const lab=el('div',undefined,'setting-row');
+      lab.append(el('span','LLM Benchmark Lab · compara engine/modelo/configuração com medições reais; nunca aplica auto-tuning sem confirmação.'));
+      const bench=el('button','Executar benchmark','secondary');bench.type='button';
+      bench.onclick=async()=>{if(!confirm('Executar benchmark real no modelo/engine configurados? Pode demorar e ocupar o LLM.'))return;bench.disabled=true;status.textContent='Benchmark Lab em execução…';
+        try{const out=await api('llm/benchmark',{confirm:true});status.textContent='Benchmark: '+JSON.stringify(out.summary||out).slice(0,500);}catch(e){status.textContent=e.message;}bench.disabled=false;};
+      lab.append(bench);list.append(lab);
       for(const model of result.models){
         const row=el('div',undefined,'setting-row');
         const sizeMb=model.disk_bytes?Math.ceil(model.disk_bytes/1e6)+' MB':'tamanho não verificado';
@@ -271,7 +282,7 @@ async function renderLlmManager(){
   }
   const model=settingInput('llm_model');
   model?.addEventListener('change',()=>{
-    const profile=profiles[model.value];
+    const profile=profiles[model.value+'@'+(settingInput('llm_engine')?.value||'llama.cpp')]||profiles[model.value];
     if(profile)for(const [key,value] of Object.entries(profile)){const input=settingInput(key);if(input)input.value=String(value);}
     if(model.value!=='tucano'&&settingInput('contract_version').value==='1')settingInput('contract_version').value='2';
   });

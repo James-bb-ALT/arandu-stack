@@ -102,6 +102,29 @@ MODELS: Dict[str, Dict[str, Any]] = {
     },
 }
 
+MODELS['qwen3'] = {
+    'id': 'qwen3', 'name': 'Qwen3 0.6B Q8_0 · experimental', 'family': 'qwen',
+    'parameters': '0.6B', 'kind': 'llm', 'license': 'Apache-2.0',
+    'repo': 'Qwen/Qwen3-0.6B-GGUF',
+    'revision': '23749fefcc72300e3a2ad315e1317431b06b590a',
+    'file': 'Qwen3-0.6B-Q8_0.gguf', 'size': 639446688,
+    'sha256': '9465e63a22add5354d9bb4b99e90117043c7124007664907259bd16d043bb031',
+    'runtime': 'llama.cpp / CPU', 'thinking': True, 'experimental': True,
+    'recommended': False, 'memory_limit_mb': 1024, 'default_context': 4096,
+    'max_context': 32768, 'quantization': 'Q8_0',
+    'description': 'Qwen3 0.6B experimental; candidato à meta de 30 tok/s no i5-6500T.',
+}
+# Mirror of the canonical service registry (arandu_llm.models.MODELS).
+_COMPAT = {
+    'tucano': ['llama.cpp', 'ik_llama.cpp'],
+    'qwen3': ['llama.cpp', 'ik_llama.cpp'],
+    'lfm2.5-1.2b': ['llama.cpp', 'ik_llama.cpp', 'pithos'],
+    'lfm3-1.7b': ['llama.cpp', 'ik_llama.cpp', 'pithos'],
+    'qwen3-1.7b': ['llama.cpp', 'ik_llama.cpp'],
+}
+for _mid, _info in MODELS.items():
+    _info.update(format='gguf', compatible_engines=_COMPAT[_mid])
+
 DEFAULT_MODEL_ID = 'lfm2.5-1.2b'
 FALLBACK_LEGACY_MODEL_ID = 'tucano'
 
@@ -190,6 +213,7 @@ def describe_model(root: Path | str, model_id: str) -> Dict[str, Any]:
         'repo': info['repo'],
         'revision': info['revision'],
         'path': str(target_path) if installed else None,
-        'description': info['description'],
+        'description': info['description'], 'format': info.get('format','gguf'),
+        'compatible_engines': info.get('compatible_engines', []),
     }
     return result

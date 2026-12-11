@@ -4,7 +4,7 @@
 - **Hardware e presets:** deteção CPU/flags/RAM/NUMA/GPU/VRAM/CUDA e presets AVX2 legacy, modern, low latency, throughput, low VRAM, Pascal, híbrido, multi-GPU e custom; o Skylake cliente do i5-6500T não ativa AVX-512/VNNI/AMX.
 - **Painel:** configuração de engine/dispositivo/preset/batch/KV/prompt cache/repacking/speculative/limites/keep-alive, indicadores de engines e hardware, perfis por (modelo, engine) e LLM Benchmark Lab com auto-tuning apenas recomendatório.
 - **Resiliência e medições:** fallback explícito e identificado, cancelamento de geração, keep-alive e monitoramento periódico de RAM e VRAM NVIDIA para subprocessos. O monitor não é teto rígido; OpenVINO em processo recusa limites. O benchmark mede TTFT via streaming quando suportado e compara configurações efetivamente executadas.
-- **Registos de modelos:** serviço como fonte canónica; catálogo do painel e registo unificado espelham `compatible_engines`. Inclui Qwen3 0.6B e Bonsai 1.7B Q1_0 pinado; execução Prism e qualidade PT-BR do Bonsai ainda não foram validadas.
+- **Registos de modelos:** serviço como fonte canónica; catálogo do painel e registo unificado espelham `compatible_engines`. Inclui Bonsai 1.7B Q1_0 e Qwen3 0.6B OpenVINO INT4 com revisão e hashes pinados. O OpenVINO foi exercitado em CPU com saída JSON estruturada neste ambiente; GPU Intel, hardware alvo, execução Prism e qualidade PT-BR ainda não foram validados.
 - **Validação:** testes unitários/integração com mocks nesta VM; benchmarks e validação em i5-6500T, Xeon+GTX 1650/P100 e Home Assistant real ficam pendentes — nenhum resultado simulado é apresentado como real.
 
 # 11.4.9 — Correções pro STT e feedback de cancelamento (2026-12-08)

@@ -60,7 +60,7 @@ def _process_rss_mb(pid: int | None) -> float | None:
 def _estimated_footprint_mb(root: Path, model_key: str) -> float:
     info = MODELS.get(model_key, {})
     gguf = root / model_key / info.get("file", "")
-    weights_mb = (gguf.stat().st_size / (1024 * 1024)) if gguf.is_file() else 500.0
+    weights_mb = (info['size'] / (1024 * 1024)) if info.get('files') else ((gguf.stat().st_size / (1024 * 1024)) if gguf.is_file() else 500.0)
     return weights_mb + 256.0
 
 
@@ -242,11 +242,11 @@ def create_app(root, executable=None, threads=2, runtime_settings=None):
             cache = {}
             adapter._verified_disk_weights = cache
         info = MODELS[model_key]
-        gguf = Path(root) / model_key / info["file"]
-        if not gguf.is_file():
+        files = info.get('files') or [{'path': info['file']}]
+        paths = [Path(root) / model_key / item['path'] for item in files]
+        if not all(path.is_file() for path in paths):
             raise FileNotFoundError(f"Pesos do modelo '{model_key}' não encontrados")
-        st = gguf.stat()
-        sig = (st.st_size, st.st_mtime_ns)
+        sig = tuple((path.name, path.stat().st_size, path.stat().st_mtime_ns) for path in paths)
         if cache.get(model_key) == sig:
             return True, round((time.perf_counter() - t0) * 1000, 3)
         model_path(root, model_key)
@@ -483,6 +483,8 @@ def create_app(root, executable=None, threads=2, runtime_settings=None):
                             return ResourceSample(ram_mb=rss,vram_mb=vram,cpu_percent=cpu_percent)
                         async def call(request):
                             options = {}
+                            if MODELS[selected].get('thinking'):
+                                options['chat_template_kwargs'] = {'enable_thinking': False}
                             if request.scenario.category == 'tool':
                                 options['tools'] = [{'type':'function','function':{
                                     'name':'turn_on','description':'Acender luz em uma divisão',

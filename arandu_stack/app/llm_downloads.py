@@ -133,6 +133,8 @@ class LLMDownloadManager:
         """Baixa o modelo de forma assíncrona com staging, verificação e promoção atômica."""
         validate_model_id(model_id)
         info = get_model_info(model_id)
+        if info.get('files'):
+            raise ValueError('Modelos OpenVINO devem ser instalados pelo serviço LLM')
 
         # Se já estiver instalado e íntegro, retorna imediatamente
         if is_installed(self.root, model_id):

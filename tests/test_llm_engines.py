@@ -455,7 +455,7 @@ class AdapterTests(unittest.IsolatedAsyncioTestCase):
                     stopped.wait(0.01)
                 stopped.set()
 
-        engine = OpenVinoEngine('.')
+        engine = OpenVinoEngine('.', history_factory=lambda messages, context: messages)
         engine.pipeline = Pipeline()
         adapter = Llama(Path('.'), None)
         adapter.active_engine = 'openvino'
@@ -519,20 +519,25 @@ class AdapterTests(unittest.IsolatedAsyncioTestCase):
             (model / "openvino_model.xml").write_text("<net/>")
             (model / "openvino_model.bin").write_bytes(b"x")
 
+            observed = []
             class Pipeline:
                 def generate(self, prompt, **kwargs):
+                    observed.append((prompt, kwargs))
                     streamer = kwargs.get("streamer")
                     if streamer:
                         streamer("Olá")
                         streamer(" mundo")
                     return "Olá mundo"
 
-            engine = OpenVinoEngine(tmp, pipeline_factory=lambda path, device: Pipeline())
+            engine = OpenVinoEngine(tmp, pipeline_factory=lambda path, device: Pipeline(),
+                                    history_factory=lambda messages, context: (messages, context))
             loaded = await engine.load_model("model-ir", {"format": "openvino-ir",
                                                           "path": str(model)})
             self.assertTrue(loaded["loaded"])
             result = await engine.generate([{"role": "user", "content": "oi"}])
             self.assertEqual(result.text, "Olá mundo")
+            self.assertEqual(observed[0][0][0], [{'role': 'user', 'content': 'oi'}])
+            self.assertFalse(observed[0][1]['do_sample'])
             pieces = [p async for p in engine.stream_generate(
                 [{"role": "user", "content": "oi"}])]
             self.assertEqual("".join(pieces), "Olá mundo")

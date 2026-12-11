@@ -11,6 +11,9 @@ requires-python = ">=3.11"
 license = "Apache-2.0"
 dependencies = ["aiohttp==3.13.3","huggingface-hub==0.36.0","psutil==7.2.1"]
 
+[project.optional-dependencies]
+openvino = ["openvino==2026.5.0", "openvino-tokenizers==2026.5.0.0", "openvino-genai==2026.5.0.0"]
+
 [project.scripts]
 arandu-llm = "arandu_llm.service:main"
 
@@ -18,4 +21,4 @@ arandu-llm = "arandu_llm.service:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-arandu_llm = ["semantic_policy.json"]
+arandu_llm = ["semantic_policy.json", "openvino_qwen3_manifest.json"]

@@ -10,6 +10,7 @@ import tempfile
 import time
 import math
 import urllib.request
+import uuid
 
 MODELS = {
     'tucano':{'name':'Tucano 2 Qwen 0.5B Instruct Q4_K_M','kind':'llm','license':'Apache-2.0',
@@ -44,6 +45,18 @@ MODELS = {
         'runtime':'Prism llama.cpp fork','thinking':True,'experimental':True},
 }
 
+_OPENVINO_MANIFEST = json.loads(Path(__file__).with_name('openvino_qwen3_manifest.json').read_text(encoding='utf-8'))
+_OPENVINO_FILES = _OPENVINO_MANIFEST['files']
+MODELS['qwen3-0.6b-ir'] = {
+    'name':'Qwen3 0.6B INT4 OpenVINO · experimental', 'kind':'llm',
+    'license':_OPENVINO_MANIFEST['license'], 'repo':_OPENVINO_MANIFEST['repo'],
+    'revision':_OPENVINO_MANIFEST['revision'], 'file':'openvino_model.bin',
+    'size':sum(item['size'] for item in _OPENVINO_FILES),
+    'sha256':next(item['sha256'] for item in _OPENVINO_FILES if item['path']=='openvino_model.bin'),
+    'files':_OPENVINO_FILES, 'runtime':'OpenVINO GenAI',
+    'thinking':True, 'experimental':True,
+}
+
 ALIASES = {'qwen3-0.6b': 'qwen3'}
 
 # Canonical model metadata for multi-backend validation.  The service registry
@@ -59,6 +72,8 @@ _MODEL_ENGINE_META = {
 for _key, (_arch, _quant, _engines) in _MODEL_ENGINE_META.items():
     MODELS[_key].update(format='gguf', architecture=_arch, quantization=_quant,
                         compatible_engines=list(_engines))
+MODELS['qwen3-0.6b-ir'].update(format='openvino-ir', architecture='qwen3',
+                               quantization='INT4', compatible_engines=['openvino'])
 
 
 
@@ -88,16 +103,41 @@ def verify(path, info):
     return path
 
 
+def _verified_directory(directory, info):
+    directory = Path(directory)
+    for item in info['files']:
+        name = item['path']
+        if not isinstance(name, str) or Path(name).name != name or name in {'.', '..'}:
+            raise ValueError('Caminho inválido no manifesto OpenVINO')
+        path = directory / name
+        if not path.is_file() or path.stat().st_size != item['size']:
+            raise ValueError('Arquivo OpenVINO ausente ou com tamanho divergente')
+        digest = hashlib.sha256()
+        with path.open('rb') as source:
+            for block in iter(lambda: source.read(1024*1024), b''):
+                digest.update(block)
+        if digest.hexdigest() != item['sha256']:
+            raise ValueError('Integridade OpenVINO divergente')
+    return directory
+
+
 def installed(root,key):
     key=resolve_model_key(key)
     info=MODELS[key];path=Path(root)/key/info['file']
+    if info.get('format') == 'openvino-ir':
+        directory=Path(root)/key
+        return all((directory/item['path']).is_file() and
+                   (directory/item['path']).stat().st_size == item['size'] for item in info['files'])
     return path.is_file() and path.stat().st_size==info['size']
 
 
 def model_path(root,key):
     key=resolve_model_key(key)
     if key not in MODELS:raise ValueError('Modelo LLM desconhecido')
-    return verify(Path(root)/key/MODELS[key]['file'],MODELS[key])
+    info=MODELS[key]
+    if info.get('format') == 'openvino-ir':
+        return _verified_directory(Path(root)/key,info)
+    return verify(Path(root)/key/info['file'],info)
 
 
 def install(root,key='tucano'):
@@ -110,6 +150,8 @@ def install(root,key='tucano'):
             return {'installed':True,'model':key,'verified':True}
         except (ValueError,OSError):pass  # Explicit install may recover corrupted weights.
     if shutil.disk_usage(root).free<info['size']+64*1024*1024:raise ValueError('Espaço insuficiente para staging GGUF')
+    if info.get('format') == 'openvino-ir':
+        return _install_directory(root,key,info)
     with tempfile.TemporaryDirectory(prefix='llm-staging-',dir=root) as temporary:
         stage=Path(temporary);path=stage/info['file']
         url=f"https://huggingface.co/{info['repo']}/resolve/{info['revision']}/{info['file']}"
@@ -132,3 +174,44 @@ def install(root,key='tucano'):
         os.replace(path,destination/info['file'])
         os.replace(stage/'arandu-model.json',destination/'arandu-model.json')
     return {'installed':True,'model':key,'verified':True}
+
+
+def _install_directory(root, key, info):
+    """Download a pinned multi-file IR to staging before replacing its directory."""
+    deadline=time.monotonic()+900
+    with tempfile.TemporaryDirectory(prefix='llm-staging-',dir=root) as temporary:
+        payload=Path(temporary)/'payload'
+        payload.mkdir()
+        for item in info['files']:
+            name=item['path']
+            if not isinstance(name,str) or Path(name).name != name or name in {'.','..'}:
+                raise ValueError('Caminho inválido no manifesto OpenVINO')
+            path=payload/name
+            url=f"https://huggingface.co/{info['repo']}/resolve/{info['revision']}/{name}"
+            with urllib.request.urlopen(url,timeout=30) as response,path.open('wb') as output:
+                size=0
+                read_chunk=getattr(response,'read1',response.read)
+                while True:
+                    if time.monotonic()>deadline:raise TimeoutError('Download OpenVINO excedeu 900 s')
+                    block=read_chunk(64*1024)
+                    if time.monotonic()>deadline:raise TimeoutError('Download OpenVINO excedeu 900 s')
+                    if not block:break
+                    size+=len(block)
+                    if size>item['size']:raise ValueError('Download excedeu tamanho pinado')
+                    output.write(block)
+                output.flush();os.fsync(output.fileno())
+        _verified_directory(payload,info)
+        (payload/'arandu-model.json').write_text(json.dumps({k:info[k] for k in ('repo','revision','license','files')}),encoding='utf-8')
+        destination=root/key
+        backup=None
+        if destination.exists():
+            backup=root/f'.{key}-backup-{uuid.uuid4().hex}'
+            os.replace(destination,backup)
+        try:
+            os.replace(payload,destination)
+        except BaseException:
+            if backup is not None:os.replace(backup,destination)
+            raise
+    result={'installed':True,'model':key,'verified':True}
+    if backup is not None:result['previous_directory']=str(backup)
+    return result

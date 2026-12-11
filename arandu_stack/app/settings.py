@@ -37,6 +37,7 @@ FIELDS = {
              ('lfm3-1.7b','LFM3-1.7B · QAD-Q4_0'),
              ('qwen3-1.7b','Qwen3-1.7B · Q4_K_M experimental'),
              ('bonsai-1.7b','Bonsai 1.7B · Q1_0 experimental (Prism)'),
+             ('qwen3-0.6b-ir','Qwen3 0.6B · INT4 experimental (OpenVINO)'),
          ],help='Instale os pesos individualmente. Aplicação verifica a carga e restaura o modelo anterior em falha.'),
          field('llm_engine','Engine de inferência','select','Engine',choices=[
              ('llama.cpp','llama.cpp · referência'),('ik_llama.cpp','ik_llama.cpp · experimental'),

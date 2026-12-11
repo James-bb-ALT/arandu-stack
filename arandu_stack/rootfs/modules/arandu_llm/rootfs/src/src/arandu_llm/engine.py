@@ -708,13 +708,14 @@ class LlamaCppEngine(OpenAIProcessEngine):
 class OpenVinoEngine(Engine):
     """OpenVINO GenAI in-process adapter (lazy import; IR models only)."""
 
-    def __init__(self, root, config=None, *, pipeline_factory=None):
+    def __init__(self, root, config=None, *, pipeline_factory=None, history_factory=None):
         config = config or EngineConfig(engine_id="openvino")
         if config.engine_id != "openvino":
             raise EngineError("wrong_engine", "OpenVinoEngine exige engine_id=openvino")
         super().__init__(root, config)
         self.pipeline = None
         self.pipeline_factory = pipeline_factory
+        self.history_factory = history_factory
 
     async def install(self):
         if self.pipeline_factory is None:
@@ -764,9 +765,18 @@ class OpenVinoEngine(Engine):
         self.active_model = None
         return {"unloaded": True, "engine": "openvino"}
 
-    @staticmethod
-    def _prompt(messages):
-        return "\n".join(f"{m.get('role','user')}: {m.get('content','')}" for m in messages)
+    def _history(self, messages, extra_context=None):
+        if not isinstance(messages, list) or any(
+                not isinstance(m, dict) or m.get('role') not in {'system', 'user', 'assistant'}
+                or not isinstance(m.get('content'), str) for m in messages):
+            raise EngineError('invalid_messages', 'Mensagens OpenVINO inválidas')
+        if self.history_factory is not None:
+            return self.history_factory(messages, extra_context or {})
+        import openvino_genai as ov_genai
+        history = ov_genai.ChatHistory(messages)
+        if extra_context:
+            history.set_extra_context(extra_context)
+        return history
 
     async def generate(self, messages, **options):
         if self.pipeline is None:
@@ -786,6 +796,7 @@ class OpenVinoEngine(Engine):
             raise EngineError("engine_not_loaded", "OpenVINO sem modelo carregado")
         if options.get('reset_abort', True):
             self._abort.clear()
+        history = self._history(messages, options.get('chat_template_kwargs'))
         queue: asyncio.Queue = asyncio.Queue()
         loop = asyncio.get_running_loop()
 
@@ -795,10 +806,20 @@ class OpenVinoEngine(Engine):
 
         async def run():
             try:
-                await asyncio.to_thread(
-                    self.pipeline.generate, self._prompt(messages),
-                    max_new_tokens=options.get("max_tokens", 384),
-                    temperature=options.get("temperature", 0.0), streamer=streamer)
+                temperature = options.get('temperature', 0.0)
+                generation_options = {'max_new_tokens': options.get('max_tokens', 384),
+                                      'do_sample': temperature > 0, 'streamer': streamer}
+                if temperature > 0:
+                    generation_options['temperature'] = temperature
+                response_format = options.get('response_format')
+                if response_format:
+                    import openvino_genai as ov_genai
+                    if response_format.get('type') != 'json_schema':
+                        raise EngineError('unsupported_schema', 'Formato estruturado OpenVINO inválido')
+                    schema = response_format['json_schema']['schema']
+                    generation_options['structured_output_config'] = ov_genai.StructuredOutputConfig(
+                        json_schema=json.dumps(schema, ensure_ascii=False))
+                await asyncio.to_thread(self.pipeline.generate, history, **generation_options)
             finally:
                 loop.call_soon_threadsafe(queue.put_nowait, None)
 

@@ -52,6 +52,12 @@ Artefactos nativos experimentais nunca são descarregados implicitamente:
 `install_engine` apenas confirma presença. Modelos também só são instalados
 explicitamente, com tamanho/licença/origem no catálogo.
 
+O modelo `qwen3-0.6b-ir` usa [Qwen3 INT4 OpenVINO](https://huggingface.co/OpenVINO/Qwen3-0.6B-int4-ov),
+revisão `f864c6106efb6c7f7b4ef274a78a98e37210dddd`. Todos os 14 arquivos são
+verificados por tamanho e SHA-256 antes da instalação e da carga. OpenVINO
+GenAI 2026.5 foi testado em CPU neste ambiente com histórico de chat e schema
+JSON; a GPU Intel e o equipamento HAOS de destino ainda exigem teste físico.
+
 ## Configuração
 
 Painel → LLM → secção **Engine**: engine, dispositivo, preset, batch/micro

@@ -72,14 +72,20 @@ async def _ensure_once(adapter,key,*,rollback=True):
     if config.engine_id=='openvino':
         if config.ram_limit_mb or config.vram_limit_mb:
             raise EngineError('resource_limit_unsupported', 'Limites por processo não estão disponíveis para OpenVINO em processo')
-        # IR models are not in the pinned GGUF catalogue yet; validate above
-        # normally refuses the pair explicitly instead of substituting GGUF.
         from .engine import OpenVinoEngine
         if (adapter.is_loaded() and adapter.active_model==key and adapter.active_engine=='openvino'
                 and adapter.openvino_engine.config.as_dict()==config.as_dict()):return 0.0
+        verification=time.perf_counter()
+        verified_path=await asyncio.to_thread(model_path,adapter.root,key)
+        adapter.last_integrity_ms=(time.perf_counter()-verification)*1000
         await adapter.unload()
         engine=OpenVinoEngine(adapter.root,config)
-        await engine.load_model(key,{**MODELS[key],'path':str(adapter.root/key)})
+        await engine.load_model(key,{**MODELS[key],'path':str(verified_path)})
+        st=(verified_path/MODELS[key]['file']).stat()
+        weights=(key,st.st_size,st.st_mtime_ns)
+        verified=getattr(adapter,'verified_models',set())
+        verified.add(weights);adapter.verified_models=verified
+        adapter._model_identity=weights
         adapter.resource_error = None
         adapter.openvino_engine=engine;adapter.active_model=key;adapter.active_engine='openvino';adapter.phase='ready'
         return (time.perf_counter()-started)*1000
@@ -228,7 +234,8 @@ async def _completion(adapter,request,*,cache_prompt=False):
     if getattr(adapter,'active_engine',None)=='openvino' and getattr(adapter,'openvino_engine',None) is not None:
         result=await adapter.openvino_engine.generate(request['messages'],
             max_tokens=request.get('max_tokens',384),temperature=request.get('temperature',0.0),
-            reset_abort=False)
+            chat_template_kwargs=request.get('chat_template_kwargs'),
+            response_format=request.get('response_format'),reset_abort=False)
         total=(time.perf_counter()-started)*1000
         return result.text,{'inference_ms':total,'first_token_ms':result.first_token_ms,
             'prompt_tokens':result.prompt_tokens,'generated_tokens':result.generated_tokens,

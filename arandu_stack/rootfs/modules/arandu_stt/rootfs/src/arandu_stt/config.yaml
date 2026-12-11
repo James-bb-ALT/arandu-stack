@@ -1,5 +1,5 @@
 name: Arandu STT
-version: "4.2.0"
+version: "4.2.1"
 slug: arandu_stt
 description: STT PT-BR local com dez modelos: FastConformer, Whisper, Parakeet, Orukeet, Nemotron PT-BR INT4 (experimental) e Granite, correção contextual e Wyoming
 arch:

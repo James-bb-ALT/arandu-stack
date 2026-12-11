@@ -1,5 +1,11 @@
 # Arandu Assistant
 
+**v11.4.9 — Cancelamento por voz:** corrige o reconhecimento de “cancel”,
+trata “cancela” em frases e fornece confirmação falada. A validação em
+Home Assistant e satélite reais permanece pendente.
+
+Os destaques de versões abaixo são históricos.
+
 **v11.3.0 — STT Multimodelo + Silero VAD v6.2 + WebRTC Audio Processing:** Novos backends `parakeet_ultra_q8`/`q4` (`transcribe.cpp`), `phonon_2_5` (`fermion-research`) e `nemotron_unified_0_6b` (NVIDIA NeMo isolado), detecção de atividade vocal via Silero VAD ONNX v6.2 CPU, pré-processamento acústico WebRTC (HPF, NS, AGC2, AEC3 com referência far-end explícita) e presets/player pós-processamento no AI Lab — veja [Resultados STT v11.3.0](docs/STT_MULTIMODEL_VAD_WEBRTC_RESULTS.md).
 
 **v11.2.0 — Pipeline Universal & Model Hub Unificado:** Orquestração progressiva NLU v5 -> Decision -> LLM + Home Graph sem bloqueios precoces, `UnderstandingFrameV2` multi-turno, `QuerySet` derivado de `generated_semantics_ptbr` e registro unificado de 25 modelos (STT, TTS, Decision e LLM) — veja [Resultados e Matriz v11.2.0](docs/PIPELINE_UNIVERSAL_MODEL_HUB_RESULTS.md).
@@ -16,13 +22,13 @@ Orukeet INT8 é o STT padrão em instalações novas; seleções existentes são
 
 [Fase 1 de segurança semântica](docs/NLU-HARDENING-PHASE1.md): restrições operacionais recusam o plano inteiro, consultas/conversa não autorizam efeitos e o NLU reconhece mais formas naturais sem alterar os modelos.
 
-O STT oferece oito modelos: FastConformer, Whisper Tiny/Base/Small, Parakeet pt-BR 30s/TAGARELA, Orukeet INT8 e Granite TurboCTC Q4, instaláveis individualmente pela dashboard. O [laboratório de voz nativo](docs/STT-MULTIMODEL.md) grava, compara o mesmo áudio e mede carregamento/inferência sem executar ações.
+O STT oferece dez opções, incluindo FastConformer, Whisper, Parakeet, Orukeet, Granite e o Nemotron PT-BR experimental, instaláveis individualmente pela dashboard. O [laboratório de voz nativo](docs/STT-MULTIMODEL.md) grava, compara o mesmo áudio e mede carregamento/inferência sem executar ações.
 
 Decision 2.0: [algoritmo, validação A/B e limites](docs/DECISION-v2.0.0.md).
 
 LLM 2.0: [planos tipados, modelos, comparação real e limites](docs/LLM-v2.0.0.md).
 
-**Versões: app 11.0.0 / HACS 11.0.0 / NLU 0.7.0 / Decision 3.0.0 / LLM 2.0.0 / STT 4.0.2 / TTS 0.2.2.** Modelos, voz e seleções existentes são preservados. [Notas e limites da versão](docs/RELEASE-v11.0.0.md).
+**Versões: app 11.4.9 / HACS 11.4.9 / NLU 0.7.2 / Decision 3.0.0 / LLM 2.0.0 / STT 4.2.1 / TTS 0.2.2.** [Histórico de alterações](arandu_stack/CHANGELOG.md).
 
 HACS 3.0.1: pedidos não compreendidos em origens ReSpeaker recebem apenas
 “Não entendi.” e encerram o diálogo. Identificação pelo dispositivo registrado

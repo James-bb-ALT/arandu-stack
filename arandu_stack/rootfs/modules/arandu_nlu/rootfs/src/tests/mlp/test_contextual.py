@@ -129,7 +129,8 @@ class CancellationTests(unittest.TestCase):
                      'cancela a limpeza', 'para o timer',
                      'liga a luz para mim', 'abre a cancela', 'fecha a cancela da garagem',
                      'nao cancela', 'nunca cancela isso', 'nao quero que cancela',
-                     'abre a minha cancela',
+                     'nao quero que voce agora cancela', 'abre a minha cancela',
+                     'a cancela esta aberta',
                      'cancelamento do timer', 'para a musica'):
             with self.subTest(text=text):
                 self.assertFalse(cancellation(text))

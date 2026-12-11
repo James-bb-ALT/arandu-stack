@@ -108,6 +108,40 @@ class ProtocolTests(unittest.TestCase):
             render(values, {"metric": "power", "aggregate": "sum"}, {"energy_sources": ["sensor.a", "sensor.b"]})
 
 
+class CancellationTests(unittest.TestCase):
+    def test_cancel_mid_utterance(self):
+        # Tarefa painel #4 (2026-12-08): "cancela"/"cancelar" no meio da
+        # frase cancela a execução em curso (ex.: a TV está tocando e o
+        # usuário diz "cancela" no meio de outras palavras). "cancel" é a
+        # forma que o ASR às vezes emite em vez de "cancela".
+        from custom_components.local_nlu.voice_controls import cancellation
+        for text in ('cancela', 'cancelar', 'cancel', 'cancela isso',
+                     'desliga a tv e cancela', 'a tv ta tocando e cancela a musica',
+                     'cancela isso ai', 'por favor cancela',
+                     'tava tocando musica e eu falei cancela no meio',
+                     'nao liga a luz mas cancela'):
+            with self.subTest(text=text):
+                self.assertTrue(cancellation(text))
+
+    def test_cancel_keeps_scoped_and_non_cancel_meanings(self):
+        from custom_components.local_nlu.voice_controls import cancellation
+        for text in ('cancela o timer', 'cancela o alarme', 'cancelar o despertador',
+                     'cancela a limpeza', 'para o timer',
+                     'liga a luz para mim', 'abre a cancela', 'fecha a cancela da garagem',
+                     'nao cancela', 'nunca cancela isso', 'nao quero que cancela',
+                     'nao quero que voce agora cancela', 'abre a minha cancela',
+                     'a cancela esta aberta',
+                     'cancelamento do timer', 'para a musica'):
+            with self.subTest(text=text):
+                self.assertFalse(cancellation(text))
+
+    def test_cancel_keeps_end_of_phrase_behaviour(self):
+        from custom_components.local_nlu.voice_controls import cancellation
+        for text in ('para', 'desliga a tv e para', 'liga a luz e esquece', 'deixa pra la'):
+            with self.subTest(text=text):
+                self.assertTrue(cancellation(text))
+
+
 class RuntimeTests(unittest.IsolatedAsyncioTestCase):
     async def test_replaced_binding_policy_during_inference_is_revoked(self):
         hass = hass_()
@@ -157,6 +191,21 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await runtime.process(input_())).code, "cancelled")
         self.assertEqual(len(hass.services.calls), 1)
 
+    async def test_cancel_speaks_confirmation_and_cancels_mid_utterance(self):
+        # Tarefa painel #4 (2026-12-08): cancelar era mudo (response_text
+        # vazio) e só funcionava com "cancela" sozinho ou no fim da frase.
+        hass = hass_()
+        runtime = ContextualRuntime(hass, Client(plan(operation())))
+        for text in ('cancela', 'a tv ta tocando e cancela a musica'):
+            with self.subTest(text=text):
+                result = await runtime.process(input_(text))
+                self.assertEqual(result.code, "cancelled", result)
+                self.assertEqual(result.response_text, "Cancelado.")
+        # Cancelamento com escopo continua indo para a gramática NLU, não
+        # para o cancelamento global (o mock executa o plano devolvido).
+        result = await runtime.process(input_('cancela o timer'))
+        self.assertEqual(result.code, "success", result)
+        self.assertNotEqual(result.response_text, "Cancelado.")
     async def test_deterministic_failure_does_not_block_immediate_retry(self):
         # A deterministic failure *before* any effect is dispatched
         # leaves the anti-duplicate guard disarmed, so repeating the

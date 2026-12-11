@@ -6,6 +6,10 @@ Os backends alternativos são experimentais e exigem artefatos e modelos
 compatíveis; medições em hardware de destino e Home Assistant permanecem
 pendentes. Consulte [arquitetura, instalação e limitações](docs/LLM-MULTI-BACKEND.md).
 
+**v11.4.9 — Cancelamento por voz:** corrige o reconhecimento de “cancel”,
+trata “cancela” em frases e fornece confirmação falada. A validação em
+Home Assistant e satélite reais permanece pendente.
+
 Os destaques de versões abaixo são históricos.
 
 **v11.3.0 — STT Multimodelo + Silero VAD v6.2 + WebRTC Audio Processing:** Novos backends `parakeet_ultra_q8`/`q4` (`transcribe.cpp`), `phonon_2_5` (`fermion-research`) e `nemotron_unified_0_6b` (NVIDIA NeMo isolado), detecção de atividade vocal via Silero VAD ONNX v6.2 CPU, pré-processamento acústico WebRTC (HPF, NS, AGC2, AEC3 com referência far-end explícita) e presets/player pós-processamento no AI Lab — veja [Resultados STT v11.3.0](docs/STT_MULTIMODEL_VAD_WEBRTC_RESULTS.md).
@@ -30,7 +34,7 @@ Decision 2.0: [algoritmo, validação A/B e limites](docs/DECISION-v2.0.0.md).
 
 LLM 3.0: [engines, benchmark e limites](docs/LLM-MULTI-BACKEND.md); [contratos tipados v2](docs/LLM-v2.0.0.md).
 
-**Versões: app 12.0.0 / HACS 12.0.0 / NLU 0.7.1 / Decision 3.0.0 / LLM 3.0.0 / STT 4.2.0 / TTS 0.2.2.** [Histórico de alterações](arandu_stack/CHANGELOG.md).
+**Versões: app 12.0.0 / HACS 12.0.0 / NLU 0.7.2 / Decision 3.0.0 / LLM 3.0.0 / STT 4.2.1 / TTS 0.2.2.** [Histórico de alterações](arandu_stack/CHANGELOG.md).
 
 HACS 3.0.1: pedidos não compreendidos em origens ReSpeaker recebem apenas
 “Não entendi.” e encerram o diálogo. Identificação pelo dispositivo registrado

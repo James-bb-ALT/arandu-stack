@@ -543,6 +543,21 @@ class AdapterTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual("".join(pieces), "Olá mundo")
             await engine.unload_model()
 
+    async def test_openvino_cpu_threads_are_applied(self):
+        import tempfile
+        import types
+        from unittest.mock import patch
+        calls = []
+        with tempfile.TemporaryDirectory() as tmp:
+            model = Path(tmp) / 'ir'
+            model.mkdir()
+            (model / 'model.xml').write_text('<net/>')
+            fake = types.SimpleNamespace(LLMPipeline=lambda *args, **kwargs: calls.append((args, kwargs)))
+            with patch.dict('sys.modules', {'openvino_genai': fake}):
+                engine = OpenVinoEngine(tmp, EngineConfig(engine_id='openvino', threads=4))
+                await engine.load_model('ir', {'format': 'openvino-ir', 'path': str(model)})
+            self.assertEqual(calls[0][1]['INFERENCE_NUM_THREADS'], 4)
+
     async def test_openai_endpoint_generate_stream_tool(self):
         from aiohttp import web
         async def completions(request):

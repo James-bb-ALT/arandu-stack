@@ -754,7 +754,8 @@ class OpenVinoEngine(Engine):
         else:
             def build():
                 import openvino_genai as ov_genai
-                return ov_genai.LLMPipeline(str(path), device)
+                options = {'INFERENCE_NUM_THREADS': self.config.threads} if device == 'CPU' else {}
+                return ov_genai.LLMPipeline(str(path), device, **options)
             self.pipeline = await asyncio.to_thread(build)
         self.active_model = model_id
         return {"loaded": True, "model": model_id, "engine": "openvino",

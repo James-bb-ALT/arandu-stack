@@ -567,6 +567,8 @@ def create_app(root, executable=None, threads=2, runtime_settings=None):
                         await asyncio.to_thread(history.append,report)
                         result=report.to_dict()
                         if action=='autotune':
+                            if cfg.engine_id == 'openvino' and cfg.device != 'cpu':
+                                raise ValueError('Autoajuste de threads OpenVINO disponível apenas para CPU')
                             from dataclasses import replace
                             from .autotune import (CandidateConfig, measurement_from_benchmark,
                                 normalize_objective, recommend)

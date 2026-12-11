@@ -57,6 +57,9 @@ revisão `f864c6106efb6c7f7b4ef274a78a98e37210dddd`. Todos os 14 arquivos são
 verificados por tamanho e SHA-256 antes da instalação e da carga. OpenVINO
 GenAI 2026.5 foi testado em CPU neste ambiente com histórico de chat e schema
 JSON; a GPU Intel e o equipamento HAOS de destino ainda exigem teste físico.
+Em CPU, o número de threads é aplicado ao OpenVINO; o autoajuste de threads
+é recusado em GPU. Os parâmetros de batch, KV e camadas GPU do llama.cpp não
+são aplicados pelo adaptador OpenVINO.
 
 ## Configuração
 

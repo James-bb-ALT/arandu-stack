@@ -1,7 +1,7 @@
 name: Arandu LLM
 slug: arandu_llm
-version: "2.1.0"
-description: LLM 2.0 — planos tipados, parâmetros e contexto HA com Tucano e Qwen3 residentes
+version: "3.0.0"
+description: LLM 3.0 — inferência local multi-backend, planos tipados e benchmark
 url: https://github.com/jaimevictor/arandu-stack
 arch: [amd64]
 startup: application
@@ -15,4 +15,4 @@ options:
   threads: 2
 schema:
   auto_download: bool
-  threads: int(1,4)
+  threads: int(1,64)

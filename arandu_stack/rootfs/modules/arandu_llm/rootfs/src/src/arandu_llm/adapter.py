@@ -181,6 +181,11 @@ class Llama:
         self.active_engine = None
         self.openvino_engine = None
         self._abort_requested = False
+        self._generation_task = None
+        self.resource_guard = None
+        self.resource_error = None
+        self.fallback_from = None
+        self._fallback_signature = None
         self.phase = "loading"
         self.settings = {'context_size': 4096, 'temperature': 0.0, 'max_tokens': 192,
                          'llm_engine': 'llama.cpp', 'llm_device': 'cpu', **(settings or {})}
@@ -213,13 +218,25 @@ class Llama:
         return bool(self.process and self.process.returncode is None and self.active_model)
 
     async def abort_generation(self):
+        task = self._generation_task
+        engine = self.active_engine or self.settings.get('llm_engine', 'llama.cpp')
+        if task is None or task.done():
+            return {'aborted': False, 'engine': engine, 'reason': 'no_active_generation'}
         self._abort_requested = True
-        if self.openvino_engine is not None:
+        if self.active_engine == 'openvino' and self.openvino_engine is not None:
             await self.openvino_engine.abort_generation()
-        return {'aborted': True, 'engine': self.active_engine or self.settings.get('llm_engine', 'llama.cpp')}
+        else:
+            task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        return {'aborted': True, 'engine': engine}
 
 
     async def unload(self):
+        if self.resource_guard is not None:
+            if self.resource_guard.error is not None:
+                self.resource_error = self.resource_guard.error
+            await self.resource_guard.close()
+            self.resource_guard = None
         if self.openvino_engine is not None:
             await self.openvino_engine.unload_model()
             self.openvino_engine = None
@@ -230,6 +247,8 @@ class Llama:
         self.port = None
         self.active_model = None
         self.active_engine = None
+        self.fallback_from = None
+        self._fallback_signature = None
 
     async def infer(self, payload, catalog):
         version=payload.get('contract_version',self.settings.get('contract_version',1))
@@ -276,11 +295,24 @@ class Llama:
             port = self.port
         else:
             self.process = await asyncio.create_subprocess_exec(self.executable, "-m", str(model), "--host", "127.0.0.1", "--port", str(port), "-t", str(self.threads), "-tb", str(self.threads), "--poll", "0", "--poll-batch", "0", "-c", str(self.settings['context_size']), "-ngl", "0", "--parallel", "1", "--jinja")
+            from .resource_limits import ResourceGuard
+            self.resource_error = None
+            self.resource_guard = ResourceGuard(self.process, self.engine_config())
+            try:
+                await self.resource_guard.start()
+            except BaseException as exc:
+                from .engine import EngineError
+                if isinstance(exc, EngineError):
+                    self.resource_error = exc
+                await self.unload()
+                raise
             self.port = port
         try:
             async with asyncio.timeout(90), aiohttp.ClientSession() as session:
                 for _ in range(300):
                     if self.process.returncode is not None:
+                        if self.resource_guard and self.resource_guard.error:
+                            raise self.resource_guard.error
                         raise ValueError("llama-server encerrou durante a carga do Tucano/Qwen; consulte os logs do módulo")
                     try:
                         async with session.get(f"http://127.0.0.1:{port}/health", timeout=aiohttp.ClientTimeout(total=1)) as response:
@@ -291,6 +323,8 @@ class Llama:
                     await asyncio.sleep(.1)
                 else:
                     raise TimeoutError("Carregamento Tucano/Qwen excedeu 30 segundos")
+                if self.resource_guard:
+                    await self.resource_guard.check(require_gpu_process=True)
                 load_ms = 0 if warm else (time.perf_counter() - started) * 1000
                 self.phase = "retrieval"
                 context, ids = prompt_context(payload, catalog)

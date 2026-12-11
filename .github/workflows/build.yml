@@ -68,6 +68,9 @@ jobs:
             tests/test_llm_503_regression.py \
             tests/test_llm_residency_integration.py \
             tests/test_llm_conversation_delivery.py \
+            tests/test_llm_engines.py \
+            tests/test_llm_hardware.py \
+            arandu_stack/rootfs/modules/arandu_llm/rootfs/src/tests/test_llm_benchmark_autotune.py \
             tests/test_ai_lab_hotfix_regressions.py \
             tests/test_stt_multimodel.py \
             tests/test_whisper_cpp_backend.py \

@@ -16,7 +16,7 @@ from logs import LogStore, SOURCES, LOGGER
 from request_traces import TraceStore
 from admission import Gate, Busy
 
-APP_VERSION = '11.5.0'
+APP_VERSION = '12.0.0'
 
 async def read_limited(content, limit):
     """Read to EOF: StreamReader.read(n) may return only the first network chunk."""
@@ -204,7 +204,7 @@ def create_app(data_dir, local=False):
             raise ValueError('Módulo de inferência inválido')
         port = 11557 if key == 'decision' else 11558
         url = 'http://127.0.0.1:' + str(port) + path
-        async with ClientSession(timeout=ClientTimeout(total=970 if payload and payload.get('action')=='install' else 310), trust_env=False) as session:
+        async with ClientSession(timeout=ClientTimeout(total=1850 if payload and payload.get('action') in {'benchmark','autotune'} else 970 if payload and payload.get('action')=='install' else 310), trust_env=False) as session:
             async with session.request('GET' if payload is None else 'POST', url, json=payload,
                     headers={'X-Arandu-Lab': '1'}, allow_redirects=False) as response:
                 raw = await read_limited(response.content, 2_097_152)
@@ -327,16 +327,20 @@ def create_app(data_dir, local=False):
                     for item in list_models('llm')],
                     'resident_policy':configured_policy,'is_model_loaded':False,'model_ready':False,'load_state':'stopped'}
             return web.json_response({'resident_policy':configured_policy,**result,'profiles':manager.llm_profiles,'configured_model':manager.config['llm']['llm_model'],'configured_engine':manager.config['llm'].get('llm_engine','llama.cpp')})
-        if action not in {'install','apply','benchmark','autotune'}:raise ValueError('Ação LLM inválida')
+        if action not in {'install','apply','benchmark','autotune','abort_generation'}:raise ValueError('Ação LLM inválida')
         if request.method!='POST':raise web.HTTPMethodNotAllowed(request.method,['POST'])
         body=await request.json()
         if type(body) is not dict:raise ValueError('Objeto JSON obrigatório')
+        if action == 'abort_generation':
+            return web.json_response(await model_request('llm','/infer',{'action':action}))
         if action in {'benchmark','autotune'}:
             if body.get('confirm') is not True:raise ValueError('Confirmação explícita necessária')
             if (await manager.status('llm'))['state']!='started':raise ValueError('Ative o módulo LLM antes do benchmark')
             return web.json_response(await model_request('llm','/infer',
                 {'action':action,'llm_model':manager.config['llm']['llm_model'],
-                 'repetitions':body.get('repetitions',1),'objective':body.get('objective','balance')}))
+                 'repetitions':body.get('repetitions',1),'objective':body.get('objective','balance'),
+                 'cold_start':body.get('cold_start',False),
+                 'warmup_repetitions':body.get('warmup_repetitions',0)}))
         model=resolve_legacy_id(body.get('model'))
         if model not in model_ids('llm', downloadable_only=False):raise ValueError('Modelo LLM inválido')
         item = get_model(model)

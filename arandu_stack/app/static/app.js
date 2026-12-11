@@ -254,7 +254,7 @@ async function renderLlmManager(){
       const inRam=result.is_model_loaded===true?'Sim':'Não';
       const rss=typeof result.process_rss_mb==='number'?' | RSS: '+Math.round(result.process_rss_mb)+' MiB':'';
       const state=result.load_state?' ('+result.load_state+')':'';
-      status.textContent='Configurado: '+result.configured_model+' @ '+(result.configured_engine||'llama.cpp')+' | Política: '+policy+' | Ativo: '+(result.active_model||'nenhum')+' @ '+(result.active_engine||'nenhum')+' | Em RAM: '+inRam+state+rss+(result.hardware?.recommended_preset?' | Preset recomendado: '+result.hardware.recommended_preset:'')+'.';
+      status.textContent='Configurado: '+result.configured_model+' @ '+(result.configured_engine||'llama.cpp')+' | Política: '+policy+' | Ativo: '+(result.active_model||'nenhum')+' @ '+(result.active_engine||'nenhum')+(result.fallback_used?' | Alternativa ativa após falha de '+result.fallback_from:'')+' | Em RAM: '+inRam+state+rss+(result.hardware?.recommended_preset?' | Preset recomendado: '+result.hardware.recommended_preset:'')+'.';
       list.replaceChildren();
       for(const engine of result.engines||[]){
         const row=el('div',undefined,'setting-row');
@@ -263,10 +263,19 @@ async function renderLlmManager(){
       }
       const lab=el('div',undefined,'setting-row');
       lab.append(el('span','LLM Benchmark Lab · compara engine/modelo/configuração com medições reais; nunca aplica auto-tuning sem confirmação.'));
+      const repeatLabel=el('label','Repetições '),repeat=el('input');repeat.type='number';repeat.min='1';repeat.max='5';repeat.value='1';repeatLabel.append(repeat);
+      const coldLabel=el('label',' Reiniciar a engine para cada cenário '),cold=el('input');cold.type='checkbox';coldLabel.append(cold);
+      const goalLabel=el('label',' Objetivo '),goal=el('select');
+      for(const [value,label] of [['balance','Equilíbrio'],['latency','Latência'],['throughput','Vazão'],['memory','Memória'],['voice','Voz'],['complex','Tarefas complexas']]){const option=el('option',label);option.value=value;goal.append(option);}goalLabel.append(goal);
       const bench=el('button','Executar benchmark','secondary');bench.type='button';
       bench.onclick=async()=>{if(!confirm('Executar benchmark real no modelo/engine configurados? Pode demorar e ocupar o LLM.'))return;bench.disabled=true;status.textContent='Benchmark Lab em execução…';
-        try{const out=await api('llm/benchmark',{confirm:true});status.textContent='Benchmark: '+JSON.stringify(out.summary||out).slice(0,500);}catch(e){status.textContent=e.message;}bench.disabled=false;};
-      lab.append(bench);list.append(lab);
+        try{const out=await api('llm/benchmark',{confirm:true,repetitions:Number(repeat.value),cold_start:cold.checked});status.textContent='Benchmark: '+JSON.stringify(out.summary||out).slice(0,500);}catch(e){status.textContent=e.message;}bench.disabled=false;};
+      const tune=el('button','Comparar threads','secondary');tune.type='button';
+      tune.onclick=async()=>{if(!confirm('Medir várias configurações de threads? O modelo será recarregado e o LLM ficará ocupado.'))return;tune.disabled=true;status.textContent='Comparando configurações…';
+        try{const out=await api('llm/autotune',{confirm:true,repetitions:Number(repeat.value),cold_start:cold.checked,objective:goal.value});const best=out.autotune?.recommendation?.candidate;status.textContent=best?'Recomendação medida: '+best.threads+' threads. A configuração anterior foi restaurada.':'Nenhuma recomendação disponível.';}catch(e){status.textContent=e.message;}tune.disabled=false;};
+      const abort=el('button','Cancelar geração','secondary');abort.type='button';
+      abort.onclick=async()=>{abort.disabled=true;try{const out=await api('llm/abort_generation',{});status.textContent=out.aborted?'Geração cancelada.':'Nenhuma geração em andamento.';}catch(e){status.textContent=e.message;}abort.disabled=false;};
+      lab.append(repeatLabel,coldLabel,goalLabel,bench,tune,abort);list.append(lab);
       for(const model of result.models){
         const row=el('div',undefined,'setting-row');
         const sizeMb=model.disk_bytes?Math.ceil(model.disk_bytes/1e6)+' MB':'tamanho não verificado';

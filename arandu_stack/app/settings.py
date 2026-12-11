@@ -42,6 +42,11 @@ FIELDS = {
              ('bitnet','BitNet via ik_llama.cpp (iq2_bn_r4)'),('pithos','Pithos · experimental'),
              ('prism','Prism/Bonsai · experimental'),('openvino','OpenVINO GenAI · experimental')],
              help='Seleção explícita, sem AUTO nem fallback silencioso. Strata é inviável neste hardware e não é selecionável. Engines experimentais exigem artefacto pinado instalado.'),
+         field('llm_fallback_engine','Engine alternativa','select','Engine',choices=[
+             ('off','Desligada'),('llama.cpp','llama.cpp'),('ik_llama.cpp','ik_llama.cpp'),
+             ('bitnet','BitNet via ik_llama.cpp'),('pithos','Pithos'),
+             ('prism','Prism/Bonsai'),('openvino','OpenVINO GenAI')],
+             help='Só é usada após falha da engine selecionada; o modelo e os limites precisam ser compatíveis.'),
          field('llm_device','Dispositivo','select','Engine',choices=[('cpu','CPU'),('gpu','GPU'),('hybrid','Híbrido CPU/GPU')]),
          field('llm_preset','Preset de hardware','select','Engine',choices=[
              ('custom','Custom'),('cpu_legacy_avx2','CPU Legacy AVX2'),('cpu_modern','CPU Modern'),
@@ -55,8 +60,8 @@ FIELDS = {
          field('llm_prompt_cache','Prompt caching','switch','Engine'),
          field('llm_tensor_repacking','Tensor repacking (-rtr, ik CPU-only)','switch','Engine'),
          field('llm_speculative_mode','Speculative decoding','select','Engine',choices=[('off','Desligado'),('ngram','N-gram'),('draft','Draft model')]),
-         field('llm_ram_limit_mb','Limite RAM (MB, 0=sem limite)','number','Engine',min=0,max=1048576,step=1),
-         field('llm_vram_limit_mb','Limite VRAM (MB, 0=sem limite)','number','Engine',min=0,max=1048576,step=1),
+         field('llm_ram_limit_mb','Limite RAM (MB, 0=sem limite)','number','Engine',min=0,max=1048576,step=1,help='RSS do processo e filhos, monitorado periodicamente; OpenVINO em processo não aceita limite.'),
+         field('llm_vram_limit_mb','Limite VRAM NVIDIA (MB, 0=sem limite)','number','Engine',min=0,max=1048576,step=1,help='Memória de processos CUDA medida pelo nvidia-smi; não é um teto rígido e não cobre GPU Intel/AMD.'),
          field('llm_keep_alive_seconds','Keep-alive (segundos, 0=residência)','number','Engine',min=0,max=86400,step=1),
          field('resident_policy', 'Política de RAM do LLM', 'select', 'Desempenho',
                choices=[('RESIDENT', 'RESIDENT · pré-carregar e manter na RAM'),

@@ -10,7 +10,7 @@ import time
 
 from .automation_contract import analyze, schema, validate, clarification, ACTIONS
 from .models import MODELS, model_path, validate_generation
-from .engine import build_command, resolve_executable, validate_model_engine, EngineError
+from .engine import build_command, resolve_executable, validate_model_engine, EngineError, CAPABILITIES
 from .contracts import digest
 
 SYSTEM = ('Arandu, PT-BR. Retorne JSON v2 compacto, sem texto fora do schema. Uma operação por cláusula, na ordem. '
@@ -19,19 +19,68 @@ SYSTEM = ('Arandu, PT-BR. Retorne JSON v2 compacto, sem texto fora do schema. Um
     'Nunca execute, invente estado, quantidade ou ignore restrições.')
 
 
+def validate_fallback(adapter):
+    fallback = adapter.settings.get('llm_fallback_engine', 'off')
+    if not isinstance(fallback, str) or (fallback != 'off' and
+            (fallback not in CAPABILITIES or CAPABILITIES[fallback].status == 'unavailable')):
+        raise EngineError('fallback_invalid', 'Engine alternativa inválida ou indisponível')
+    if fallback != 'off' and fallback == adapter.engine_config().engine_id:
+        raise EngineError('fallback_invalid', 'A engine alternativa deve ser diferente da principal')
+    if fallback != 'off' and adapter.settings.get('contract_version', 2) == 1:
+        raise EngineError('fallback_invalid', 'Engine alternativa exige contrato v2')
+    return fallback
+
+
 async def ensure(adapter,key,*,rollback=True):
+    """Load the selected engine, or an explicitly configured compatible fallback."""
+    config = adapter.engine_config()
+    requested = config.engine_id
+    fallback = validate_fallback(adapter)
+    signature = (key, json.dumps(config.as_dict(), sort_keys=True), fallback)
+    if (fallback not in (None, 'off', requested)
+            and getattr(adapter, '_fallback_signature', None) == signature
+            and adapter.active_engine == fallback and adapter.is_loaded()):
+        return 0.0
+    adapter._fallback_signature = None
+    adapter.fallback_from = None
+    try:
+        return await _ensure_once(adapter, key, rollback=rollback)
+    except Exception as primary_error:
+        if fallback in (None, 'off', requested):
+            raise
+        import logging
+        logging.getLogger('arandu.llm').warning('Engine %s falhou (%s); tentando alternativa configurada %s',
+                                                requested, type(primary_error).__name__, fallback)
+        adapter.settings['llm_engine'] = fallback
+        try:
+            duration = await _ensure_once(adapter, key, rollback=False)
+        except Exception as fallback_error:
+            raise EngineError('fallback_failed',
+                              f'Falha nas engines {requested} e {fallback}; consulte os logs') from fallback_error
+        finally:
+            adapter.settings['llm_engine'] = requested
+        adapter._fallback_signature = signature
+        adapter.fallback_from = requested
+        return duration
+
+
+async def _ensure_once(adapter,key,*,rollback=True):
     started=time.perf_counter();adapter.last_integrity_ms=0.0
     if key not in MODELS:raise ValueError('Modelo LLM desconhecido')
     config=adapter.engine_config()
     validate_model_engine(key,config.engine_id,MODELS[key])
     if config.engine_id=='openvino':
+        if config.ram_limit_mb or config.vram_limit_mb:
+            raise EngineError('resource_limit_unsupported', 'Limites por processo não estão disponíveis para OpenVINO em processo')
         # IR models are not in the pinned GGUF catalogue yet; validate above
         # normally refuses the pair explicitly instead of substituting GGUF.
         from .engine import OpenVinoEngine
-        if adapter.is_loaded() and adapter.active_model==key and adapter.active_engine=='openvino':return 0.0
+        if (adapter.is_loaded() and adapter.active_model==key and adapter.active_engine=='openvino'
+                and adapter.openvino_engine.config.as_dict()==config.as_dict()):return 0.0
         await adapter.unload()
         engine=OpenVinoEngine(adapter.root,config)
         await engine.load_model(key,{**MODELS[key],'path':str(adapter.root/key)})
+        adapter.resource_error = None
         adapter.openvino_engine=engine;adapter.active_model=key;adapter.active_engine='openvino';adapter.phase='ready'
         return (time.perf_counter()-started)*1000
     executable=resolve_executable(config,adapter.executable)
@@ -40,7 +89,8 @@ async def ensure(adapter,key,*,rollback=True):
     stat=path.stat();weights=(key,stat.st_size,stat.st_mtime_ns)
     identity=weights+(config.engine_id,config.device,adapter.threads,adapter.settings['context_size'],
                       config.batch_size,config.micro_batch_size,config.gpu_layers,
-                      config.kv_cache_type,config.tensor_repacking,config.speculative_mode)
+                      config.kv_cache_type,config.tensor_repacking,config.speculative_mode,
+                      config.ram_limit_mb,config.vram_limit_mb)
     verified=getattr(adapter,'verified_models',set())
     if weights not in verified:
         verification=time.perf_counter()
@@ -57,23 +107,34 @@ async def ensure(adapter,key,*,rollback=True):
     try:
         command=build_command(config,executable,path,port)
         adapter.process=await asyncio.create_subprocess_exec(*command)
+        adapter.resource_error = None
+        from .resource_limits import ResourceGuard
+        adapter.resource_guard = ResourceGuard(adapter.process, config)
+        await adapter.resource_guard.start()
         adapter.port=port
         import aiohttp
         async with asyncio.timeout(90),aiohttp.ClientSession(trust_env=False) as session:
             for _ in range(600):
-                if adapter.process.returncode is not None:raise ValueError('Runtime encerrou na carga GGUF')
+                if adapter.process.returncode is not None:
+                    if adapter.resource_guard.error:
+                        raise adapter.resource_guard.error
+                    raise ValueError('Runtime encerrou na carga GGUF')
                 try:
                     async with session.get(f'http://127.0.0.1:{port}/health',timeout=aiohttp.ClientTimeout(total=1)) as response:
                         if response.status==200:break
                 except (aiohttp.ClientError,TimeoutError):pass
                 await asyncio.sleep(.1)
             else:raise TimeoutError('Carga GGUF excedeu limite')
+        await adapter.resource_guard.check(require_gpu_process=True)
         adapter.active_model=key;adapter.active_engine=config.engine_id;adapter._model_identity=identity;adapter.phase='ready'
         return (time.perf_counter()-started)*1000
     except BaseException as exc:
+        if isinstance(exc, EngineError) and exc.code in {'ram_limit', 'vram_limit',
+                'ram_monitor_unavailable', 'vram_monitor_unavailable', 'resource_monitor_unavailable'}:
+            adapter.resource_error = exc
         await adapter.unload()
         if rollback and previous and not isinstance(exc,asyncio.CancelledError):
-            try:await ensure(adapter,previous,rollback=False)
+            try:await _ensure_once(adapter,previous,rollback=False)
             except Exception:pass
         raise
 
@@ -136,13 +197,38 @@ def context_for(text,catalog,analysis,context,decision,partial_understanding=Non
 
 async def completion(adapter,request,*,cache_prompt=False):
     """Bounded SSE; TTFT is time to first nonempty content delta, not HTTP headers."""
+    from .adapter import LlmOutputError
+    adapter._abort_requested = False
+    if getattr(adapter, 'active_engine', None) == 'openvino' and adapter.openvino_engine is not None:
+        adapter.openvino_engine._abort.clear()
+    task = asyncio.create_task(_completion(adapter, request, cache_prompt=cache_prompt))
+    adapter._generation_task = task
+    try:
+        result = await task
+        if adapter._abort_requested:
+            raise LlmOutputError('llm_generation_aborted', 'Geração cancelada; nenhuma ação autorizada.')
+        return result
+    except asyncio.CancelledError:
+        if adapter._abort_requested:
+            raise LlmOutputError('llm_generation_aborted', 'Geração cancelada; nenhuma ação autorizada.') from None
+        raise
+    except Exception:
+        if adapter._abort_requested:
+            raise LlmOutputError('llm_generation_aborted', 'Geração cancelada; nenhuma ação autorizada.') from None
+        raise
+    finally:
+        if adapter._generation_task is task:
+            adapter._generation_task = None
+
+
+async def _completion(adapter,request,*,cache_prompt=False):
     import aiohttp
     from .adapter import LlmOutputError
     started=time.perf_counter();first=None;content=[];size=0;finish=None;usage={};timings={}
-    adapter._abort_requested=False
     if getattr(adapter,'active_engine',None)=='openvino' and getattr(adapter,'openvino_engine',None) is not None:
         result=await adapter.openvino_engine.generate(request['messages'],
-            max_tokens=request.get('max_tokens',384),temperature=request.get('temperature',0.0))
+            max_tokens=request.get('max_tokens',384),temperature=request.get('temperature',0.0),
+            reset_abort=False)
         total=(time.perf_counter()-started)*1000
         return result.text,{'inference_ms':total,'first_token_ms':result.first_token_ms,
             'prompt_tokens':result.prompt_tokens,'generated_tokens':result.generated_tokens,
@@ -287,6 +373,10 @@ async def infer(adapter,payload,catalog):
     base['retrieval'].update(ranking=[{'entity_id':e} for e in sorted(ids)],eligible_entities=len(catalog['entities']),candidates=len(ids))
     base['retrieval_ms']=(time.perf_counter()-started)*1000
     base['load_ms']=await ensure(adapter,key)
+    base['engine'] = getattr(adapter, 'active_engine', None) or adapter.settings.get('llm_engine', 'llama.cpp')
+    base['fallback_used'] = bool(getattr(adapter, 'fallback_from', None))
+    if base['fallback_used']:
+        base['fallback_from'] = adapter.fallback_from
     base['model_load_ms']=base['load_ms']
     base['integrity_ms']=adapter.last_integrity_ms
     base['integrity_check_ms']=adapter.last_integrity_ms
@@ -326,7 +416,9 @@ async def infer(adapter,payload,catalog):
     cache_prompt = bool(payload['cache_prompt']) if 'cache_prompt' in payload else bool(adapter.settings.get('cache_prompt', os.environ.get('ARANDU_LLM_CACHE_PROMPT', '0') == '1'))
     adapter.phase='inference'
     import psutil
-    try:process=psutil.Process(adapter.process.pid);before=process.cpu_times()
+    try:
+        process=psutil.Process(adapter.process.pid) if adapter.process else None
+        before=process.cpu_times() if process else None
     except psutil.Error:process=None;before=None
     raw,metrics=await completion(adapter,request,cache_prompt=cache_prompt)
     base.update(metrics,cpu_measurement='request_delta')

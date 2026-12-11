@@ -1,4 +1,4 @@
-# LLM multi-backend (11.5.0 / LLM 2.1.0)
+# LLM multi-backend (12.0.0 / LLM 3.0.0)
 
 ## Arquitetura
 
@@ -20,6 +20,12 @@ explicitamente e assinalado no resultado), provider padrão continua
 guardados por `(modelo, engine)` com compatibilidade para perfis antigos por
 modelo. O registo canónico de modelos é `arandu_llm.models.MODELS`; o catálogo
 do painel e `model_registry/models.json` espelham `compatible_engines`.
+Em contrato v2, uma engine alternativa pode ser configurada na secção Engine.
+Ela só é tentada quando a carga principal falha; deve aceitar o mesmo modelo,
+dispositivo e limites. O status e a inferência identificam a troca. O fallback
+é descarregado ao expirar o keep-alive; uma nova carga tenta primeiro a engine
+principal. Falhas de geração após uma carga bem-sucedida não são repetidas em
+outra engine automaticamente.
 
 ## Engines
 
@@ -46,11 +52,19 @@ decoding, limites RAM/VRAM e keep-alive. Threads LLM: 1–64 (Xeon). O
 configuração ativa. Ações novas: `engine_status`, `install_engine`,
 `abort_generation`, `benchmark`, `autotune`.
 
+Os limites de subprocesso são monitorados a cada 0,5 s: RAM soma RSS do
+processo e filhos; VRAM cobre processos CUDA reportados por `nvidia-smi`.
+São limites por amostragem, não tetos rígidos: pode haver ultrapassagem
+entre medições. Falha de medição encerra o subprocesso. GPU Intel/AMD não
+tem medição de VRAM neste caminho; OpenVINO em processo rejeita limites
+configurados. Use limites do sistema operacional quando for necessário um
+teto rígido. Keep-alive descarrega após o período ocioso configurado.
+
 ## Presets e hardware
 
 `cpu_legacy_avx2`, `cpu_modern`, `cpu_low_latency`, `cpu_max_throughput`,
 `low_vram_gpu`, `nvidia_pascal`, `hybrid_cpu_gpu`, `multi_gpu`, `custom`.
-Em Skylake nunca são ativados AVX-512/VNNI/AMX. Pascal (GTX 1650/P100) usa
+Em Skylake nunca são ativados AVX-512/VNNI/AMX. Pascal (P100) usa
 CUDA 12.x e desativa flash attention/KV-V quantizado quando incompatível.
 A meta de 30 tok/s no i5-6500T é realista apenas para modelos ≤~1B; metas por
 classe devem ser confirmadas no Benchmark Lab em hardware físico.
@@ -59,9 +73,15 @@ classe devem ser confirmadas no Benchmark Lab em hardware físico.
 
 Cenários de 32/128/512/2048/4096 tokens + comandos de voz pt-BR, cold/warm,
 repetições, TTFT, pp/tg tok/s, p50/p95/p99, RAM/VRAM, CPU, carga e qualidade
-(pt-BR/tool calling/JSON). Exportação JSON/CSV e histórico. Auto-tuning gera
-combinações válidas e recomenda por objetivo (latência, throughput, memória,
+(pt-BR/tool calling/JSON). A execução fria reinicia o processo de inferência;
+o tempo de carga não está incluído no tempo da geração e o cache de disco não
+é limpo. Exportação JSON/CSV e histórico. Auto-tuning mede até quatro valores
+de threads para a engine e modelo selecionados, e recomenda por objetivo (latência, throughput, memória,
 equilíbrio, voz, tarefas complexas) **sem aplicar** a configuração ativa.
+RAM, CPU e VRAM são amostradas durante a geração aproximadamente a cada
+0,5 s; picos breves podem não aparecer. A RAM soma o processo e seus filhos;
+no OpenVINO em processo inclui o serviço inteiro. VRAM por processo depende
+do `nvidia-smi` e permanece desconhecida quando indisponível.
 Resultados de mocks/CI nunca são apresentados como benchmarks reais.
 
 ## Validação pendente (hardware físico)

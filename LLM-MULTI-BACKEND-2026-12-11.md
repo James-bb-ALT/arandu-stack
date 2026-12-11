@@ -1,7 +1,7 @@
 # Tarefa 5 — Multi-Backend LLM Inference Engine: implementação
 
 Data: 2026-12-11 · Branch: `feat/llm-multi-backend` · Base: main `e43d0c4`
-Versões: app/HACS 11.5.0, LLM 2.1.0 (Major; resolve a discrepância
+Versões: app/HACS 12.0.0, LLM 3.0.0 (nova etapa de release; resolve a discrepância
 `/status` 2.1.0 vs código 2.0.0).
 
 ## Marcos entregues
@@ -36,7 +36,7 @@ Versões: app/HACS 11.5.0, LLM 2.1.0 (Major; resolve a discrepância
 
 ## Decisões tomadas (para revisão do Jaime)
 
-- Versões Major: LLM 2.1.0, app/HACS 11.5.0.
+- Versões da nova etapa: LLM 3.0.0, app/HACS 12.0.0.
 - Registo canónico = `arandu_llm.models.MODELS`; painel e registo unificado
   espelham `compatible_engines`; Qwen3 0.6B acrescentado ao catálogo do painel.
 - `llm_lab.py`: mantido como biblioteca legada fora de produção (não ligado

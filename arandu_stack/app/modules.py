@@ -27,7 +27,7 @@ DEFAULTS = {
             'auto_gain_control': False, 'agc_gain_db': 0.0, 'echo_cancellation': False,
             'nemotron_streaming_profile': 'balanced'},
     'decision': {'enabled': False, 'auto_download': False, 'threads': 2, 'threshold': .8, 'min_margin': .08, 'algorithm': 'structured-v3', 'model':'e5-small', 'backend':'cpu', 'resident_policy': 'RESIDENT', 'auto_resolve_level': 'conservative'},
-    'llm': {'enabled': False, 'auto_download': False, 'threads': 2, 'context_size': 4096, 'max_tokens': 384, 'temperature': 0.0, 'llm_model':'tucano', 'contract_version':2, 'resident_policy': 'LAZY', 'llm_engine':'llama.cpp','llm_device':'cpu','llm_preset':'custom','llm_batch_size':2048,'llm_micro_batch_size':512,'llm_gpu_layers':0,'llm_kv_cache_type':'f16','llm_prompt_cache':False,'llm_tensor_repacking':False,'llm_speculative_mode':'off','llm_ram_limit_mb':0,'llm_vram_limit_mb':0,'llm_keep_alive_seconds':0},
+    'llm': {'enabled': False, 'auto_download': False, 'threads': 2, 'context_size': 4096, 'max_tokens': 384, 'temperature': 0.0, 'llm_model':'tucano', 'contract_version':2, 'resident_policy': 'LAZY', 'llm_engine':'llama.cpp','llm_fallback_engine':'off','llm_device':'cpu','llm_preset':'custom','llm_batch_size':2048,'llm_micro_batch_size':512,'llm_gpu_layers':0,'llm_kv_cache_type':'f16','llm_prompt_cache':False,'llm_tensor_repacking':False,'llm_speculative_mode':'off','llm_ram_limit_mb':0,'llm_vram_limit_mb':0,'llm_keep_alive_seconds':0},
     'tts': {'enabled': False, 'voice': 'pt_BR-arandu-medium', 'auto_download': False, 'max_chars': 3000,
             'resident_policy': 'RESIDENT',
             'cpu_threads': 2, 'pocket_enabled': False, 'pocket_preload': False,
@@ -88,6 +88,10 @@ def validate_options(key, options, data=Path('/data')):
             raise ValueError('Tensor repacking só existe no ik_llama.cpp/BitNet em CPU-only')
         if merged.get('contract_version') == 1 and merged.get('llm_engine') != 'llama.cpp':
             raise ValueError('Contrato legado só suporta llama.cpp')
+        if merged.get('llm_fallback_engine') == merged.get('llm_engine'):
+            raise ValueError('A engine alternativa deve ser diferente da principal')
+        if merged.get('contract_version') == 1 and merged.get('llm_fallback_engine') != 'off':
+            raise ValueError('Engine alternativa exige contrato LLM v2')
     if key == 'stt' and merged.get('resident_policy') not in {'RESIDENT', 'LAZY', 'OFF'}:
         raise ValueError('Política de RAM do STT inválida')
     if key == 'tts' and merged.get('resident_policy') not in {'RESIDENT', 'LAZY', 'OFF'}:

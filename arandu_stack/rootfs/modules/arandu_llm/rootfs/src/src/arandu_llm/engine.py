@@ -18,6 +18,7 @@ import os
 from pathlib import Path
 import shutil
 import time
+import threading
 from typing import Any, AsyncIterator, Iterable, Mapping
 
 DEFAULT_ENGINE = "llama.cpp"
@@ -81,14 +82,14 @@ CAPABILITIES: dict[str, EngineCapabilities] = {
         DEVICES, True, "inherited-2024-unconfirmed", True, "partial", "partial",
         True, True, 131072, "MIT", "https://github.com/ikawrakow/ik_llama.cpp",
         "operator-pinned build required", "ARANDU_IK_LLAMA_SERVER",
-        ("ik-llama-server", "llama-server"),
+        ("ik-llama-server",),
         "-rtr only for CPU-only; hybrid k-quants can regress badly."),
     "bitnet": EngineCapabilities(
         "bitnet", "BitNet via ik_llama.cpp", "experimental", ("gguf",),
         ("bitnet",), ("iq2_bn_r4",), ("cpu",), True, False, True,
         "unknown", "unknown", False, True, 4096, "MIT",
         "https://github.com/microsoft/BitNet", "never upstream main",
-        "ARANDU_IK_LLAMA_SERVER", ("ik-llama-server", "llama-server"),
+        "ARANDU_IK_LLAMA_SERVER", ("ik-llama-server",),
         "Only iq2_bn_r4 through ik_llama.cpp; upstream main has a silent "
         "correctness regression and is refused."),
     "pithos": EngineCapabilities(
@@ -106,7 +107,7 @@ CAPABILITIES: dict[str, EngineCapabilities] = {
         True, True, True, True, True, False, 131072, "MIT",
         "https://github.com/PrismML-Eng/llama.cpp",
         "operator-pinned prism build required", "ARANDU_PRISM_SERVER",
-        ("prism-llama-server", "llama-server"),
+        ("prism-llama-server",),
         "AVX2 Q1_0 depends on the pinned build containing PR #233."),
     "strata": EngineCapabilities(
         "strata", "Strata", "unavailable", ("gguf", "safetensors"), ("moe",),
@@ -375,7 +376,7 @@ class Engine:
         self.root = Path(root)
         self.config = (config or EngineConfig()).validate()
         self.active_model: str | None = None
-        self._abort = asyncio.Event()
+        self._abort = threading.Event()
         self.metrics: dict[str, Any] = {"generations": 0, "aborts": 0, "errors": 0}
 
     @property
@@ -590,6 +591,60 @@ class OpenAIProcessEngine(Engine):
                         yield piece
         self.metrics["generations"] += 1
 
+    async def generate_measured(self, messages, **options):
+        """Collect SSE output and token usage with a measured first-token time."""
+        if not self.endpoint or not self.active_model:
+            raise EngineError('engine_not_loaded', 'Engine sem modelo carregado')
+        import aiohttp
+        self._abort.clear()
+        started = time.perf_counter()
+        first = None
+        chunks = []
+        size = 0
+        usage = {}
+        finish = None
+        request = self._request(messages, options, stream=True)
+        request['stream_options'] = {'include_usage': True}
+        async with aiohttp.ClientSession(trust_env=False, timeout=aiohttp.ClientTimeout(total=180)) as session:
+            async with session.post(self.endpoint + '/v1/chat/completions', json=request) as response:
+                if response.status != 200:
+                    raise EngineError('engine_rejected', f'Engine recusou streaming (HTTP {response.status})')
+                async for line in response.content:
+                    if self._abort.is_set():
+                        raise EngineError('generation_aborted', 'Geração cancelada')
+                    if len(line) > 65536:
+                        raise EngineError('stream_line_too_large', 'Linha SSE excede limite')
+                    if not line.startswith(b'data:'):
+                        continue
+                    payload = line[5:].strip()
+                    if payload == b'[DONE]':
+                        break
+                    row = json.loads(payload)
+                    if row.get('usage'):
+                        usage = row['usage']
+                    for choice in row.get('choices') or []:
+                        delta = choice.get('delta') or {}
+                        piece = delta.get('content') or ''
+                        if not isinstance(piece, str):
+                            raise EngineError('invalid_stream', 'Conteúdo SSE inválido')
+                        if piece:
+                            if first is None:
+                                first = time.perf_counter()
+                            size += len(piece.encode('utf-8'))
+                            if size > 32768:
+                                raise EngineError('stream_too_large', 'Geração excedeu limite')
+                            chunks.append(piece)
+                        if choice.get('finish_reason'):
+                            finish = choice['finish_reason']
+        if finish not in {'stop', 'length'}:
+            raise EngineError('stream_incomplete', 'A engine não confirmou o fim da geração')
+        self.metrics['generations'] += 1
+        return GenerationResult(text=''.join(chunks), finish_reason=finish,
+                                prompt_tokens=usage.get('prompt_tokens'),
+                                generated_tokens=usage.get('completion_tokens'),
+                                first_token_ms=(first-started)*1000 if first else None,
+                                total_ms=(time.perf_counter()-started)*1000)
+
     async def health_check(self):
         healthy = bool(self.endpoint and self.active_model and
                        (self.process is None or self.process.returncode is None))
@@ -672,13 +727,11 @@ class OpenVinoEngine(Engine):
     async def generate(self, messages, **options):
         if self.pipeline is None:
             raise EngineError("engine_not_loaded", "OpenVINO sem modelo carregado")
-        self._abort.clear()
         started = time.perf_counter()
-        kwargs = {"max_new_tokens": options.get("max_tokens", 384),
-                  "temperature": options.get("temperature", 0.0)}
-        result = await asyncio.to_thread(self.pipeline.generate, self._prompt(messages), **kwargs)
-        text = str(getattr(result, "texts", [result])[0] if hasattr(result, "texts") else result)
-        self.metrics["generations"] += 1
+        pieces = [piece async for piece in self.stream_generate(messages, **options)]
+        if self._abort.is_set():
+            raise EngineError("generation_aborted", "Geração OpenVINO cancelada")
+        text = "".join(pieces)
         return GenerationResult(text=text, finish_reason="stop", prompt_tokens=None,
                                 generated_tokens=None, first_token_ms=None,
                                 total_ms=(time.perf_counter() - started) * 1000)
@@ -687,7 +740,8 @@ class OpenVinoEngine(Engine):
         # GenAI streamer callbacks run in a worker thread; bridge via queue.
         if self.pipeline is None:
             raise EngineError("engine_not_loaded", "OpenVINO sem modelo carregado")
-        self._abort.clear()
+        if options.get('reset_abort', True):
+            self._abort.clear()
         queue: asyncio.Queue = asyncio.Queue()
         loop = asyncio.get_running_loop()
 
@@ -765,6 +819,8 @@ class ResourceManager:
         self.max_vram_mb = max_vram_mb
         self.current: Engine | None = None
         self.last_good: tuple[EngineConfig, str] | None = None
+        self._last_good_info = None
+        self._last_estimates = (0.0, 0.0)
         self.last_used = 0.0
         self.lock = asyncio.Lock()
         self.recoveries = 0
@@ -772,33 +828,51 @@ class ResourceManager:
     async def switch(self, config: EngineConfig, model_id: str, model_info=None,
                      *, estimated_ram_mb: float = 0, estimated_vram_mb: float = 0):
         async with self.lock:
+            if self.max_ram_mb and estimated_ram_mb <= 0:
+                raise EngineError("ram_estimate_required", "Limite de RAM exige estimativa positiva")
+            if self.max_vram_mb and config.device != 'cpu' and estimated_vram_mb <= 0:
+                raise EngineError("vram_estimate_required", "Limite de VRAM exige estimativa positiva")
             if self.max_ram_mb and estimated_ram_mb > self.max_ram_mb:
                 raise EngineError("ram_limit", "Modelo excede limite de RAM configurado")
             if self.max_vram_mb and estimated_vram_mb > self.max_vram_mb:
                 raise EngineError("vram_limit", "Modelo excede limite de VRAM configurado")
             previous = self.current
             candidate = EngineRegistry.create(self.root, config)
+            if previous is not None:
+                await previous.unload_model()
+                self.current = None
             try:
-                result = await candidate.load_model(model_id, model_info)
-            except BaseException:
-                await candidate.unload_model()
-                # Explicit configured fallback only; never silent.  The
-                # caller receives fallback_used=True in the result.
-                if self.fallback_engine and self.fallback_engine != config.engine_id:
+                try:
+                    result = await candidate.load_model(model_id, model_info)
+                except asyncio.CancelledError:
+                    await candidate.unload_model()
+                    raise
+                except Exception:
+                    await candidate.unload_model()
+                    if not self.fallback_engine or self.fallback_engine == config.engine_id:
+                        raise
                     fb_config = EngineConfig.from_mapping(
-                        {**config.as_dict(), "engine_id": self.fallback_engine,
-                         "tensor_repacking": False})
-                    fallback = EngineRegistry.create(self.root, fb_config)
-                    result = await fallback.load_model(model_id, model_info)
-                    candidate = fallback
+                        {**config.as_dict(), "engine_id": self.fallback_engine})
+                    candidate = EngineRegistry.create(self.root, fb_config)
+                    try:
+                        result = await candidate.load_model(model_id, model_info)
+                    except BaseException:
+                        await candidate.unload_model()
+                        raise
                     result = {**result, "fallback_used": True,
                               "fallback_from": config.engine_id}
-                else:
-                    raise
-            if previous is not None and previous is not candidate:
-                await previous.unload_model()
+            except BaseException:
+                if previous is not None and self.last_good is not None:
+                    try:
+                        await previous.load_model(self.last_good[1], self._last_good_info)
+                        self.current = previous
+                    except Exception:
+                        await previous.unload_model()
+                raise
             self.current = candidate
             self.last_good = (candidate.config, model_id)
+            self._last_good_info = model_info
+            self._last_estimates = (estimated_ram_mb, estimated_vram_mb)
             self.last_used = time.monotonic()
             return result
 
@@ -807,14 +881,18 @@ class ResourceManager:
             raise EngineError("no_last_good", "Sem configuração boa anterior para recuperar")
         config, model_id = self.last_good
         self.recoveries += 1
-        return await self.switch(config, model_id, model_info)
+        return await self.switch(config, model_id,
+                                 self._last_good_info if model_info is None else model_info,
+                                 estimated_ram_mb=self._last_estimates[0],
+                                 estimated_vram_mb=self._last_estimates[1])
 
     async def unload_if_idle(self, now: float | None = None) -> bool:
-        if self.current is None:
+        async with self.lock:
+            if self.current is None:
+                return False
+            keep = self.current.config.keep_alive_seconds
+            if keep and (time.monotonic() if now is None else now) - self.last_used >= keep:
+                await self.current.unload_model()
+                self.current = None
+                return True
             return False
-        keep = self.current.config.keep_alive_seconds
-        if keep and (now or time.monotonic()) - self.last_used >= keep:
-            await self.current.unload_model()
-            self.current = None
-            return True
-        return False

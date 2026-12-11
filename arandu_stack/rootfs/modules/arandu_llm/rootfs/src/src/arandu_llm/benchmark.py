@@ -300,8 +300,8 @@ ResourceSampler = Callable[[], Union[ResourceSample, Mapping[str, Any], None,
 # ---------------------------------------------------------------------------
 
 _FILLER = (
-    "A casa inteligente regista o estado das luzes da sala, da cozinha e do "
-    "quarto, bem como a temperatura e a humidade de cada divisão ao longo do dia. "
+    "A casa inteligente registra o estado das luzes da sala, da cozinha e do "
+    "quarto, assim como a temperatura e a umidade de cada cômodo durante o dia. "
 )
 
 
@@ -311,7 +311,7 @@ def _sized_prompt(target_tokens: int) -> str:
     Word count is only a target: real token counts depend on the model's
     tokenizer and are taken from the engine outcome, never from this text.
     """
-    instruction = "Resume o texto seguinte numa frase curta em português europeu.\n"
+    instruction = "Resuma o texto a seguir em uma frase curta em português brasileiro.\n"
     words: list[str] = []
     filler_words = _FILLER.split()
     while len(words) < target_tokens:
@@ -335,7 +335,7 @@ _VOICE_COMMANDS = (
     ("voice-apaga-cozinha", "Apaga a luz da cozinha.", "turn_off"),
     ("voice-temperatura", "Qual é a temperatura da sala?", "get_temperature"),
     ("voice-timer", "Cria um temporizador de dez minutos.", "set_timer"),
-    ("voice-estores", "Fecha os estores do quarto.", "close_cover"),
+    ("voice-estores", "Feche as persianas do quarto.", "close_cover"),
     ("voice-musica", "Põe música relaxante na sala de estar.", "play_media"),
 )
 
@@ -355,7 +355,7 @@ def quality_scenarios() -> list[BenchmarkScenario]:
     return [
         BenchmarkScenario(
             id="quality-ptbr", category="quality_ptbr",
-            prompt="Explica em português europeu, em duas frases, como poupar energia em casa.",
+            prompt="Explique em português brasileiro, em duas frases, como economizar energia em casa.",
             max_tokens=160, tags=("quality", "pt-BR"),
         ),
         BenchmarkScenario(
@@ -384,7 +384,9 @@ def default_scenarios() -> list[BenchmarkScenario]:
 # ---------------------------------------------------------------------------
 
 def json_validity_evaluator(scenario: BenchmarkScenario,
-                            outcome: EngineOutcome) -> QualityScore:
+                            outcome: EngineOutcome) -> Optional[QualityScore]:
+    if scenario.category != 'json':
+        return None
     text = outcome.text.strip()
     if text.startswith("```"):
         text = text.strip("`")
@@ -403,12 +405,15 @@ def json_validity_evaluator(scenario: BenchmarkScenario,
 
 
 def tool_call_evaluator(scenario: BenchmarkScenario,
-                        outcome: EngineOutcome) -> QualityScore:
+                        outcome: EngineOutcome) -> Optional[QualityScore]:
+    if scenario.category != 'tool':
+        return None
     expected_tool = scenario.expected.get("tool")
     expected_args = dict(scenario.expected.get("arguments", {}))
     for call in outcome.tool_calls:
-        name = call.get("name") or call.get("tool")
-        args = call.get("arguments") or call.get("args") or {}
+        function = call.get('function') if isinstance(call.get('function'), Mapping) else call
+        name = function.get("name") or function.get("tool")
+        args = function.get("arguments") or function.get("args") or {}
         if isinstance(args, str):
             try:
                 args = json.loads(args)
@@ -444,12 +449,14 @@ _PTBR_MARKERS = ("ção", "ões", "não", "está", "para", "com", "uma", "luz",
 
 
 def ptbr_lexical_evaluator(scenario: BenchmarkScenario,
-                           outcome: EngineOutcome) -> QualityScore:
+                           outcome: EngineOutcome) -> Optional[QualityScore]:
     """Cheap lexical heuristic only -- not a language-quality judgement.
 
     Inject a real evaluator (reference-based or model-graded) for quality
     claims; this exists so the pipeline has a deterministic default probe.
     """
+    if scenario.category not in {'quality_ptbr', 'voice_ptbr'}:
+        return None
     text = outcome.text.casefold()
     if not text.strip():
         return QualityScore(0.0, {"heuristic": "ptbr_lexical", "markers": []})
@@ -709,6 +716,7 @@ class BenchmarkRunner:
     def __init__(self, engine: Any, metadata: BenchmarkMetadata, *,
                  evaluators: Optional[Mapping[str, Evaluator]] = None,
                  resource_sampler: Optional[ResourceSampler] = None,
+                 prepare_cold: Optional[Callable[[], Any]] = None,
                  clock: Callable[[], float] = time.monotonic):
         if not callable(engine) and not callable(
                 getattr(engine, "benchmark_generate", None)):
@@ -717,6 +725,7 @@ class BenchmarkRunner:
         self.metadata = metadata
         self.evaluators = dict(evaluators or {})
         self.resource_sampler = resource_sampler
+        self.prepare_cold = prepare_cold
         self._clock = clock
 
     async def _call_engine(self, request: BenchmarkRequest) -> EngineOutcome:
@@ -829,6 +838,8 @@ class BenchmarkRunner:
         _positive_int("repetitions", repetitions)
         if isinstance(warmup_repetitions, bool) or warmup_repetitions < 0:
             raise ValueError("warmup_repetitions must be >= 0")
+        if cold_start and self.prepare_cold is None:
+            raise ValueError("cold_start requires a real engine reset callback")
         chosen = list(scenarios) if scenarios is not None else default_scenarios()
         if not chosen:
             raise ValueError("at least one scenario is required")
@@ -848,6 +859,10 @@ class BenchmarkRunner:
                         f"{record.error_type}: {record.error_message}")
             for rep in range(repetitions):
                 phase = "cold" if (cold_start and rep == 0) else "warm"
+                if phase == "cold":
+                    prepared = self.prepare_cold()
+                    if inspect.isawaitable(prepared):
+                        await prepared
                 record = await self._run_once(scenario, rep, phase)
                 records.append(record)
                 if fail_fast and not record.success:

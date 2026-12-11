@@ -109,25 +109,33 @@ class ScenarioTests(unittest.TestCase):
         self.assertEqual(
             tool_call_evaluator(tool_scenario, EngineOutcome(text="x")).score, 0.0)
         ptbr = ptbr_lexical_evaluator(
-            json_scenario, EngineOutcome(text="A luz da sala está acesa, obrigado."))
+            BenchmarkScenario(id='ptbr',category='quality_ptbr',prompt='teste'),
+            EngineOutcome(text="A luz da sala está acesa, obrigado."))
         self.assertGreater(ptbr.score, 0)
         self.assertEqual(ptbr.details["heuristic"], "ptbr_lexical")
+        self.assertIsNone(tool_call_evaluator(json_scenario, outcome))
+        self.assertIsNone(json_validity_evaluator(tool_scenario, outcome))
+        self.assertEqual(tool_call_evaluator(tool_scenario, EngineOutcome(tool_calls=({
+            'type': 'function', 'function': {'name': 'turn_on',
+                                             'arguments': '{"room":"sala"}'}} ,))).score, 1.0)
 
 
 class RunnerTests(unittest.IsolatedAsyncioTestCase):
     async def test_cold_warm_warmup_and_metrics(self):
         engine = MockEngine()
+        resets = []
         runner = BenchmarkRunner(
             engine, MOCK_METADATA,
             evaluators={"json": json_validity_evaluator,
                         "tool": tool_call_evaluator,
                         "ptbr": ptbr_lexical_evaluator},
-            resource_sampler=MockSampler())
+            resource_sampler=MockSampler(), prepare_cold=lambda: resets.append(True))
         report = await runner.run(small_scenarios(), repetitions=3,
                                   warmup_repetitions=1, cold_start=True)
         phases = [r.phase for r in report.records if r.scenario_id == "s-json"]
         self.assertEqual(phases, ["warmup", "cold", "warm", "warm"])
         self.assertTrue(report.cold_start_asserted)
+        self.assertEqual(len(resets), 2)
         measured = report.measured_records
         self.assertEqual(len(measured), 6)
         first = measured[0]

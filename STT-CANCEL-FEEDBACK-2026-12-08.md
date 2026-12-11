@@ -1,5 +1,9 @@
 # Correções pro STT e feedback de cancelamento — 2026-12-08
 
+> Relatório histórico do primeiro draft. Após atualizar a branch com a main,
+> as versões desta alteração são app/integração 11.4.9 e STT 4.2.1;
+> NLU 0.7.2 permanece a versão do motor já integrado.
+
 Tarefa do painel Arandu Stack #4 ("Correções pro stt e feedback").
 Branch: `feat/stt-cancel-feedback` (PR draft contra `main`).
 

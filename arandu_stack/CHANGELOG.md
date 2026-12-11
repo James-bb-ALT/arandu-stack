@@ -1,9 +1,14 @@
-# 11.4.8 — Correções pro STT e feedback de cancelamento (2026-12-08)
+# 11.4.9 — Correções pro STT e feedback de cancelamento (2026-12-08)
 
 - **Cancelamento no meio da frase (`voice_controls.py`):** "cancela"/"cancelar" (e "cancel", forma do ASR) em qualquer posição da transcrição cancela a execução em curso; antes só funcionava sozinho ou no fim da frase. Cancelamentos com escopo ("cancela o timer/alarme") continuam na gramática NLU; "abre/fecha a cancela" (portão) e "não cancela" (negação) não disparam o cancelamento global.
 - **Feedback falado ao cancelar (`contextual_runtime.py`):** o cancelamento agora responde "Cancelado." (antes era mudo — a reprodução parava e nada era dito). Quando a parada da reprodução é tentada e falha, responde "Não consegui parar a reprodução.".
 - **Corretor STT (`decoder.py`, `asr_confusions.json`):** "cancel" → "cancela"; a isenção de aliases no vocabulário aberto restaura ainda as correções curadas ("ventulador", "temperatua") em produção.
-- **Versões:** NLU `0.7.2`, STT `4.1.1`, integração `11.4.8` (manifesto). Validação no Home Assistant real pendente. Detalhes em `STT-CANCEL-FEEDBACK-2026-12-08.md`.
+- **Versões:** NLU `0.7.2`, STT `4.2.1`, integração `11.4.9`. Validação no Home Assistant real pendente. Detalhes em `STT-CANCEL-FEEDBACK-2026-12-08.md`.
+# 11.4.8 — Consolidação STT, auditoria NLU e Nemotron 3.5 PT-BR (2026-12-08)
+
+- **Corretor ortográfico STT (`arandu_stt` — PR #31 + revisão):** Rejunção de verbos partidos (`desde liga` -> `desliga`, `des liga`, `a paga`, etc.) e `te ve` -> `TV` (inclusive em fim de frase como `liga a te ve`) com gating de posição de comando/verbo anterior; desacoplamento das constantes em `contextual_lexical/split_constants.py` (removendo dependência transitiva de `rapidfuzz.process` no carregamento do servidor); deduplicação de ações adjacentes restrita a duplicações reais (`liga liga`, `desliga liga`) com alvo para não colapsar `liga desliga`.
+- **Auditoria e hardening NLU (`arandu_nlu` / `local_nlu` — PR #32 + revisão):** Motor Rust `0.7.2` com correções de UTF-8/normalização/resolução; preservação de `intent` no pipeline V5, validação de permissões/busca Music Assistant, proteção anti-duplicação mantida após efeitos parciais em `contextual_runtime.py`, contabilização completa de alvos não alcançados em timeout de `announcement_delivery.py` e sincronização integral entre `custom_components/local_nlu` e o mirror Docker.
+- **Backend experimental Nemotron 3.5 PT-BR INT4 (`arandu_stt` — PR #33 + revisão):** Adicionado `nemotron_ptbr_int4` como opção experimental opt-in (mantendo `orukeet_int8` como padrão), com `chunk_ms` isolado apenas para o backend Nemotron e restrito a `560` ms na configuração/CLI, registro atualizado no AI Lab (`ai_lab.py`, `stt_lab_panel.js`), contagens de catálogo atualizadas e rollback seguro em primeira instalação (`scripts/deploy-nemotron-minipc.sh`).
 
 # 11.4.7 — AEC WebRTC sem far-end no Wyoming STT (`audio_processor.py`) (2026-11-16)
 

@@ -1,7 +1,13 @@
-# 4.1.1 — 2026-12-08
+# 4.2.1 — 2026-12-11
 
 - Corrige "cancel" → "cancela" no corretor lexical: confusão curada em `asr_confusions.json` (palavra inglesa que o ASR emite em vez de "cancela") e isenção de aliases no desvio de vocabulário aberto do decodificador — antes nenhuma correção de palavra curada funcionava em produção (`closed_vocabulary: false`), nem "ventulador"/"temperatua".
 - Validação no Home Assistant real pendente. Detalhes em `STT-CANCEL-FEEDBACK-2026-12-08.md` na raiz do repositório.
+
+# 4.2.0 — 2026-12-07 (experimental, não publicado)
+
+- Adiciona Nemotron 3.5 ASR PT-BR INT4 (Ottema) como backend STT opcional e experimental: ONNX Runtime CPU, streaming cache-aware genuíno (chunk 560 ms), idioma travado em pt-BR (lang_id 12), modelo residente com warm-up. Pesos pinados (revisão `ba78e80`), SHA-256 verificado, sem NeMo/GPU e sem rede durante a inferência.
+- Validação real nesta VM (não é o mini PC): 6 amostras FLEURS pt-BR, WER normalizado 0,00–0,20, RTF 0,77–0,83, RSS estável ~0,8 GiB; streaming idêntico ao offline nas 6 amostras. Latência alvo (RTF < 0,5, primeira parcial ≤ 500 ms) NÃO atingida aqui — exige medição no i5-6500T. Detalhes em `NEMOTRON-3.5-PTBR-2026-12-07.md`.
+- Provedor padrão inalterado (`orukeet_int8`); rollback imediato pela seleção de modelo. Variante INT8 Sherpa-ONNX (chunk 320 ms) documentada como pipeline de exportação separado, ainda não executada.
 
 # 4.1.0 — 2026-11-27
 

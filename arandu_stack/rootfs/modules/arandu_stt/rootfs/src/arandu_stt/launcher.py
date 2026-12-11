@@ -20,7 +20,7 @@ MODEL_DIR = DATA / "models" / "int8"
 
 
 def options() -> dict:
-    defaults = {"stt_model": "orukeet_int8", "auto_download": False, "whisper_profile": "normalize_only", "model_variant": "adapted", "threads": 2, "resident_policy": "RESIDENT", "padding_ms": 0, "profile": "full", "debug_text": False, "refresh_inventory": True,
+    defaults = {"stt_model": "orukeet_int8", "auto_download": False, "whisper_profile": "normalize_only", "model_variant": "adapted", "threads": 2, "nemotron_chunk_ms": 560, "resident_policy": "RESIDENT", "padding_ms": 0, "profile": "full", "debug_text": False, "refresh_inventory": True,
                 "lexical_enabled": True, "closed_vocabulary": True, "generic_weight": 7,
                 "home_assistant_weight": 10, "inventory_refresh_seconds": 60}
     if OPTIONS.is_file():
@@ -79,6 +79,7 @@ def main() -> None:
         "--uri", "tcp://0.0.0.0:10350",
         *(["--no-discovery"] if os.environ.get('ARANDU_MODULE_DATA') else []),
         "--threads", str(int(cfg.get("threads", 2))),
+        "--chunk-ms", str(int(cfg.get("nemotron_chunk_ms", 560))),
         "--max-clients", str(int(cfg.get('max_clients', 16))),
         "--padding-ms", str(int(cfg.get("padding_ms", 0))),
         "--profile", str(cfg.get("profile", "full") if model == "fastconformer" else cfg.get("whisper_profile", "normalize_only")),

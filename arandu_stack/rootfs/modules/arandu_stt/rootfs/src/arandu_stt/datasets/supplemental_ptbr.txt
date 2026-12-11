@@ -20,3 +20,209 @@ kg g km m cm mm l ml litros watts W kW kWh Hz MHz GHz segundos minutos horas
 hoje estudei história brasileira
 amanhã vou ler um livro
 gosto de música e cinema
+# Formas verbais de comando em falta no vocabulário (auditoria do corretor,
+# 2026-12-07). Sem estes termos, o descodificador não pode rejuntar verbos
+# partidos ("a cender" -> "acender") nem registá-los como alvo da junção.
+acender a luz
+apagar a luz
+travar a porta
+destravar a porta
+aumentar o volume
+diminuir o volume
+definir a temperatura
+mudar a cor
+iniciar a música
+pausar a música
+retomar a música
+colocar o alarme
+ajustar o brilho
+defina a temperatura
+mude a cor
+pare a música
+retome a música
+coloque o alarme
+ajuste o brilho
+inicie a limpeza
+aumente o volume
+diminua o volume
+trave a porta
+destrave a porta
+trava a porta
+destrava a porta
+
+# Palavras comuns do dia a dia em falta no vocabulário (auditoria do
+# corretor, 2026-12-07). Sem elas, o descodificador forçava-as para
+# termos próximos errados ("ontem" -> "ONT", "filme" -> "Filipe").
+# Uma palavra por linha: regista o termo sem criar bigramas.
+ontem
+cedo
+mês
+ano
+sempre
+nunca
+logo
+então
+vejo
+veja
+visto
+viu
+olhar
+escuto
+ouço
+falo
+dizer
+fazer
+faço
+feito
+queres
+gostar
+adoro
+amo
+odeio
+sei
+pensar
+penso
+achar
+acho
+lembrar
+lembro
+esquecer
+esqueço
+começar
+começo
+termino
+tento
+conseguir
+consigo
+estudar
+estudo
+leio
+escrever
+escrevo
+jogar
+cantar
+dançar
+danço
+viajar
+viajo
+dirigir
+dirijo
+nadar
+nado
+dormir
+durmo
+acordar
+acordo
+comer
+beber
+bebo
+cozinhar
+cozinho
+limpo
+lavo
+comprar
+compro
+vender
+vendo
+pagar
+pago
+receber
+recebo
+mandar
+mando
+pedir
+peço
+ajudar
+ajudo
+chamar
+chamo
+esperar
+espero
+procurar
+procuro
+encontrar
+encontro
+corro
+chorar
+choro
+rir
+rio
+sorrir
+grito
+gritar
+vestir
+calçar
+tomar
+filme
+comida
+feijão
+carne
+fruta
+rua
+escola
+dinheiro
+céu
+mar
+praia
+montanha
+pássaro
+peixe
+criança
+homem
+mulher
+menino
+menina
+filho
+filha
+irmão
+irmã
+amigo
+amiga
+família
+mundo
+vida
+morte
+amor
+saúde
+paz
+festa
+aniversário
+natal
+grande
+pequeno
+velho
+bonito
+feio
+feliz
+triste
+fácil
+difícil
+lento
+certo
+errado
+melhor
+pior
+primeiro
+último
+único
+mesmo
+bastante
+demais
+dentro
+perto
+longe
+junto
+separado
+sozinho
+compras
+calma
+vi
+vem
+aprender
+chove
+paga
+mensal
+atrasada
+metálica
+deixo
+deixar

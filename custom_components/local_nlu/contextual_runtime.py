@@ -388,8 +388,18 @@ class ContextualRuntime:
                     playback_stopped = True
                 except Exception:
                     _LOGGER.warning('ARANDU satellite output stop failed; dialogue cancelled')
-            # Do not start another spoken answer after stopping playback.
-            return RuntimeResult(code='cancelled', response_text='', conversation_id=getattr(user_input, 'conversation_id', None),
+            # A resposta falada é o que confirma o cancelamento ao usuário e
+            # encerra o turno normalmente, devolvendo o satélite à escuta da
+            # palavra de ativação. Sem ela o cancelamento era mudo: a
+            # reprodução parava e nada era dito. A fala é a resposta do
+            # pipeline, depois da parada, e não reinicia a reprodução.
+            # Quando a parada foi tentada e falhou, diz isso em vez de
+            # "Cancelado.": o usuário ouviria silêncio enquanto a música
+            # continua tocando.
+            stop_failed = target is not None and not playback_stopped
+            return RuntimeResult(code='cancelled',
+                                 response_text='Não consegui parar a reprodução.' if stop_failed else 'Cancelado.',
+                                 conversation_id=getattr(user_input, 'conversation_id', None),
                                  reason='satellite_playback_stopped' if playback_stopped else 'satellite_playback_stop_unavailable')
         except (IdentityError, ExecutionError, CatalogError, CapabilityError) as exc:
             return self.result('denied', user_input, reason=getattr(exc, 'reason', 'permission_denied'))
@@ -795,6 +805,11 @@ class ContextualRuntime:
                         self.last_v5_error = f"{type(exc).__name__}: {exc}"
                         _LOGGER.warning("Progressive V5 failed (%s): %s", type(exc).__name__, exc)
                         v5_result = None
+                # Always defined: a v5 outcome kind with no branch below
+                # (e.g. an unexpected kind) must fall through to the
+                # normal unavailable path, not to a NameError.
+                proposed: tuple = ()
+                trace: dict = {}
                 if v5_result is not None and v5_result.outcome_kind in ("conversation_response", "safety_refusal"):
                     self._pending_requests.pop(conv_id)
                     if origin_recovered_req is not None:
@@ -815,12 +830,17 @@ class ContextualRuntime:
                         speech=render_contextual_message(r_code),
                         preserve_clarification=True,
                     )
-                if v5_result is not None and v5_result.outcome_kind in ("execute_plan", "confirmation_required") and v5_result.operations:
+                if v5_result is not None and v5_result.outcome_kind in ("execute_plan", "confirmation_required", "nlu_direct") and v5_result.operations:
                     self._pending_requests.pop(conv_id)
                     if origin_recovered_req is not None:
                         self._pending_requests.pop(origin_recovered_req.conversation_id)
                     session.clarification_turns = 0
-                    proposed = tuple(Operation(action=op["action"], targets=tuple(op.get("targets") or ()), parameters=op.get("parameters") or {}, evidence=op.get("evidence") or ()) for op in v5_result.operations)
+                    # Operations from the v5 review carry `intent`
+                    # ("progressive.<action>"); keep it, since execution
+                    # routes on it (bindings, implicit_on, scene, ...).
+                    # A missing intent falls back to the same label the
+                    # engine assigns, never to a bare Operation.
+                    proposed = tuple(Operation(intent=op.get("intent") or f"progressive.{op['action']}", action=op["action"], targets=tuple(op.get("targets") or ()), parameters=op.get("parameters") or {}, evidence=op.get("evidence") or ()) for op in v5_result.operations)
                     trace = {"progressive_v5": v5_result.trace}
                     if v5_result.outcome_kind == "confirmation_required":
                         trace["progressive_v5"]["status"] = "confirmation_required"
@@ -1181,8 +1201,11 @@ class ContextualRuntime:
             raise
         except Saturated:
             raise
-        except Exception:
-            # Exception messages can include user data or authenticated URLs.
+        except Exception as error:
+            # Exception messages can include user data or authenticated URLs:
+            # log only the type, so unexpected failures stop being
+            # indistinguishable from "command not understood".
+            _LOGGER.warning("ARANDU contextual _process failed (%s)", type(error).__name__)
             return self.result("unavailable", user_input)
 
     def set_question(self, options: tuple[dict, ...], snapshot: Snapshot) -> str:
@@ -1633,13 +1656,25 @@ class ContextualRuntime:
         except asyncio.CancelledError:
             raise
         except (ExecutionError, IdentityError, QueryError, CapabilityError) as error:
-            if attempted_effect:
+            # Disarm the anti-duplicate guard only when no effect was
+            # dispatched yet; once an effect has run or been attempted,
+            # keep the guard armed so retrying does not duplicate effects.
+            if attempted_effect or completed or had_effects:
                 session.signature, session.last_execution = signature, time.monotonic()
+            else:
+                session.signature, session.last_execution = None, 0.0
             return self.result("partial_failure" if completed or had_effects else getattr(error, "code", "unavailable"), user_input,
                                speech=f"Concluí {completed} operações; o restante não foi executado." if completed else "Parte dos dispositivos respondeu; parei antes de continuar." if had_effects else "Não consegui concluir essa operação.", count=completed, reason=getattr(error, "reason", str(error)))
-        except Exception:
+        except Exception as error:
+            # The outcome of a dispatched effect is uncertain here
+            # (e.g. TimeoutError after the service call): keep the
+            # anti-duplicate guard armed so a retry cannot execute it
+            # twice. Only clear when no effect was dispatched at all.
             if attempted_effect:
                 session.signature, session.last_execution = signature, time.monotonic()
+            else:
+                session.signature, session.last_execution = None, 0.0
+            _LOGGER.warning("ARANDU contextual _execute_locked failed (%s)", type(error).__name__)
             return self.result("partial_failure" if completed or had_effects else "execution_failed", user_input, speech=f"Concluí {completed} operações; houve uma falha na próxima." if completed else "Parte dos dispositivos respondeu; o serviço não confirmou o restante." if had_effects else "O serviço não confirmou a execução.", count=completed)
         session.last_targets = operations[-1].targets
         session.dialogue=acknowledged(candidate,self.hass.states.get(prepared[0].rows[0]['entity_id'])) if candidate and had_effects else None
@@ -1856,6 +1891,13 @@ class ContextualRuntime:
         await self.hass.services.async_call("music_assistant", service, data, blocking=True, context=user_input.context, target={"entity_id": [row["entity_id"]]})
 
     async def _execute_scheduled(self, job):
+        """Logs a scheduled job that did not execute; the caller only marks it failed."""
+        executed = await self._execute_scheduled_inner(job)
+        if not executed:
+            _LOGGER.warning("ARANDU scheduled job did not execute (target_action=%s)", getattr(job, "target_action", None))
+        return executed
+
+    async def _execute_scheduled_inner(self, job):
         """No neural queue, no retry; revalidate persisted authority at commit."""
         from types import SimpleNamespace
         from .contextual_catalog import build

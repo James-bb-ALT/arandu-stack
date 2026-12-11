@@ -1,7 +1,7 @@
 {
   "version": 1,
   "counts": {
-    "stt": 15,
+    "stt": 16,
     "tts": 6,
     "decision": 3,
     "llm": 7
@@ -1323,6 +1323,74 @@
         "OpenMDW-1.1 terms"
       ],
       "verified": true,
+      "experimental": true
+    },
+    {
+      "id": "nemotron_ptbr_int4",
+      "legacy_ids": [],
+      "kind": "stt",
+      "display_name": "Nemotron 3.5 ASR PT-BR INT4 (Ottema, experimental)",
+      "vendor": "ottema",
+      "repo_id": "ottema/nemotron-3.5-asr-ptbr-onnx-int4",
+      "revision_immutable": "ba78e807768c2e134594f83e505dbf6d089384aa",
+      "files": [
+        {
+          "path": "encoder.onnx",
+          "size": 1248467,
+          "sha256": "19abbfff3d09ef00a5d88fcd2d3eb98918b351d1ab395baec2c90ce421304507"
+        },
+        {
+          "path": "encoder.onnx.data",
+          "size": 681652224,
+          "sha256": "120fd622d4a987c3186767c9b177a66b4af9171a5aca799495ae1b992788059b"
+        },
+        {
+          "path": "decoder.onnx",
+          "size": 4417,
+          "sha256": "2b5bcee4a7c4396028ecd192515a91b94d8f3388a1415a1d051914f13d54ef95"
+        },
+        {
+          "path": "decoder.onnx.data",
+          "size": 59760640,
+          "sha256": "ddb8f17ebd9053b93ca1aee831c539454bcf834a976ab8be7a4e877f95797b1b"
+        },
+        {
+          "path": "joint.onnx",
+          "size": 1796,
+          "sha256": "956f787346cd9068e0d0407b37c27517864cb95579da66b9af47a1ea61b5fb5a"
+        },
+        {
+          "path": "joint.onnx.data",
+          "size": 37822592,
+          "sha256": "a483a8583e470c17d0827aba0a118de0495fe5e533ddcdee7176996e769d4193"
+        },
+        {
+          "path": "vocab.txt",
+          "size": 64024,
+          "sha256": null
+        }
+      ],
+      "license": "OpenMDW-1.1",
+      "terms_url": "https://huggingface.co/ottema/nemotron-3.5-asr-ptbr-onnx-int4",
+      "needs_auth": false,
+      "runtime": "onnxruntime-nemotron",
+      "architecture": "FastConformer-RNNT cache-aware streaming",
+      "format": "onnx",
+      "quantization": "int4",
+      "language": "pt-BR",
+      "disk_bytes": 780490136,
+      "ram_estimate_mb": 900,
+      "supports_cpu": true,
+      "supports_gpu_intel": false,
+      "min_runtime_version": "4.2.0",
+      "downloadable": true,
+      "testable": true,
+      "recommended": false,
+      "restrictions": [
+        "OpenMDW-1.1 terms",
+        "Experimental: validar no mini PC i5-6500T antes de produção"
+      ],
+      "verified": false,
       "experimental": true
     },
     {

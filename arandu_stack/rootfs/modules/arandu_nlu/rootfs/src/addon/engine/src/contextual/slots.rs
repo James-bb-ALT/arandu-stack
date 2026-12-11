@@ -124,7 +124,9 @@ pub fn number(text: &str) -> Option<f64> {
         any = true;
         last_tens = n >= 20;
     }
-    any.then_some(total)
+    // "mil" multiplies the total, so repeating it can overflow to
+    // infinity; reject non-finite results like the other branches do.
+    any.then_some(total).filter(|n| n.is_finite())
 }
 
 #[must_use]
@@ -288,9 +290,16 @@ pub fn clock_time(text: &str) -> Option<String> {
     {
         (h, m)
     } else {
+        let hours = number(text)?;
+        // A fractional hour ("uma e meia" is handled above via
+        // `is_half`; "1 decimal 5" here) must not silently truncate
+        // to the hour.
+        if !hours.is_finite() || hours.fract() != 0.0 || hours < 0.0 {
+            return None;
+        }
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-        let h = number(text)? as u32;
-        (h, 0)
+        let cast_hours = hours as u32;
+        (cast_hours, 0)
     };
     if is_half {
         minutes = 30;
@@ -350,5 +359,25 @@ pub fn recurrence(text: &str) -> Option<String> {
         Some("weekends".into())
     } else {
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{clock_time, number};
+
+    #[test]
+    fn number_rejects_overflow_from_repeated_mil() {
+        assert_eq!(number("mil"), Some(1_000.0));
+        assert_eq!(number("dois mil"), Some(2_000.0));
+        assert_eq!(number("mil mil"), Some(1_000_000.0));
+        assert_eq!(number(&"mil ".repeat(400)), None);
+    }
+
+    #[test]
+    fn clock_time_rejects_fractional_hours() {
+        assert_eq!(clock_time("1 decimal 5"), None);
+        assert_eq!(clock_time("uma e meia"), Some("01:30".to_owned()));
+        assert_eq!(clock_time("dez"), Some("10:00".to_owned()));
     }
 }

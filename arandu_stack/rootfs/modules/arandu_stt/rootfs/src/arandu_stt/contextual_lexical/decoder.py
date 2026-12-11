@@ -4,6 +4,8 @@ import re
 import time
 import unicodedata
 
+from .split_constants import (SPLIT_ACTION_VERBS, DESDE_LIG_FORMS, SPURIOUS_ARTICLES,
+                              COMMAND_PREFIXES, TARGET_STEMS, SPLIT_TARGETS)
 from .errors import LexicalError
 from .normalizer import norm, spans, Span, dynamic_allowed
 from .scoring import evidence, confidence, label
@@ -16,12 +18,107 @@ class Decoder:
         self.index = index
         self.config = config
 
+    def _has_target_evidence(self, items, index, size, text):
+        """Evidência de alvo doméstico nos 6 tokens após o span.
+
+        Só contam palavras de alvo genéricas (TARGET_STEMS) ou termos do
+        inventário HA (fonte home_assistant). Palavras de household
+        genéricas como "quente" NÃO contam: "a liga metálica está quente"
+        não é um comando e não pode perder o artigo.
+        """
+        for j in range(index + size, min(len(items), index + size + 6)):
+            if j > index + size and re.search(r'[.!?;,]', text[items[j - 1].end:items[j].start]):
+                break
+            key = norm(items[j].original)
+            if key in TARGET_STEMS:
+                return True
+            term = self.vocabulary.terms.get(key)
+            if term and 'home_assistant' in term.sources:
+                return True
+        return False
+
+    def _split_action_ok(self, items, index, size, text, clause_starts):
+        """Gating da junção de verbos partidos: posição de comando + alvo.
+
+        A junção só acontece no início da cláusula (ou depois de negação /
+        conector) e com evidência de alvo doméstico nos 6 tokens seguintes,
+        por isso "a paga mensal" ou "a liga metálica" não mudam. Sem alvo,
+        não se junta: trocar a ação sem evidência seria pior do que deixar
+        o texto como está.
+        """
+        if index not in clause_starts and norm(items[index - 1].original) not in COMMAND_PREFIXES:
+            return False
+        return self._has_target_evidence(items, index, size, text)
+
+    def _split_action_verb(self, items, index, size, text, clause_starts):
+        """Verbo rejuntado a partir de um span partido, ou None.
+
+        Cobre partições por concatenação ("des liga", "a paga", "li ga"),
+        a confusão observada "desde liga" -> "desliga" e artigos espúrios
+        ("a acende" -> "acende"). O verbo devolvido tem de existir no
+        vocabulário: fundir para um termo inexistente rebentaria o display
+        do token (KeyError em vocabulary.terms).
+        """
+        chunk = items[index:index + size]
+        folded = [norm(x.original) for x in chunk]
+        verb = None
+        if size == 3:
+            if folded[0] == 'des' and folded[1] == 'de' and folded[2] in DESDE_LIG_FORMS:
+                verb = DESDE_LIG_FORMS[folded[2]]
+        elif size == 2:
+            joined = folded[0] + folded[1]
+            if joined in SPLIT_ACTION_VERBS:
+                verb = joined
+            elif folded[0] == 'desde' and folded[1] in DESDE_LIG_FORMS:
+                verb = DESDE_LIG_FORMS[folded[1]]
+            elif folded[0] in SPURIOUS_ARTICLES and folded[1] in SPLIT_ACTION_VERBS:
+                verb = folded[1]
+        if verb is None or verb not in self.vocabulary.terms:
+            return None
+        return verb if self._split_action_ok(items, index, size, text, clause_starts) else None
+
+    def _split_join(self, items, index, size, text, clause_starts):
+        """Termo rejuntado a partir de um span partido (verbo ou alvo), ou None."""
+        verb = self._split_action_verb(items, index, size, text, clause_starts)
+        if verb:
+            return verb
+        if size != 2:
+            return None
+        folded = [norm(x.original) for x in items[index:index + 2]]
+        target = SPLIT_TARGETS.get((folded[0], folded[1]))
+        if target is None or target not in self.vocabulary.terms:
+            return None
+        # Alvo partido ("te ve" -> "TV"): exige um verbo de ação imediatamente
+        # antes na mesma cláusula (com no máximo determinantes como "a"/"o"
+        # pelo meio), sem exigir outro alvo depois — assim "liga a te ve"
+        # funciona mesmo no fim da frase, e "ele acende a luz e te vê na rua"
+        # continua intacto.
+        determiners = {'a', 'o', 'as', 'os', 'esta', 'essa', 'aquela', 'minha', 'nossa'}
+        found_action = False
+        for j in range(index - 1, max(-1, index - 4), -1):
+            if j < index - 1 and re.search(r'[.!?;,]', text[items[j].end:items[j + 1].start]):
+                break
+            tok = norm(items[j].original)
+            if tok in SPLIT_ACTION_VERBS:
+                found_action = True
+                break
+            if tok not in determiners:
+                break
+        if not found_action:
+            return None
+        return target
+
     def correct(self, raw_text):
         started = time.perf_counter()
         text = unicodedata.normalize('NFC', raw_text).replace('’', "'")
         items = spans(text)
         if len(items) > self.config['max_tokens']:
             raise LexicalError('text_too_long', 'Transcrição excede o limite lexical')
+        # Índices que começam uma cláusula (início do texto ou após pontuação).
+        clause_starts = {0}
+        for i in range(1, len(items)):
+            if re.search(r'[.!?;,]', text[items[i - 1].end:items[i].start]):
+                clause_starts.add(i)
         # Exact split forms of registered compounds, never across punctuation.
         merged = []
         i = 0
@@ -31,6 +128,12 @@ class Decoder:
                 chunk = items[i:i+size]
                 if len(chunk) != size or any(not text[a.end:b.start].isspace() for a, b in zip(chunk, chunk[1:])):
                     continue
+                verb = self._split_join(items, i, size, text, clause_starts)
+                if verb:
+                    merged.append((Span(text[chunk[0].start:chunk[-1].end], chunk[0].start, chunk[-1].end), verb))
+                    i += size
+                    found = True
+                    break
                 compound = self.vocabulary.compounds.get(tuple(norm(x.original) for x in chunk))
                 # Canonicalize the historical technical compounds, or rescue split OOVs.
                 # Preserve already-valid phrases such as "lava e seca".

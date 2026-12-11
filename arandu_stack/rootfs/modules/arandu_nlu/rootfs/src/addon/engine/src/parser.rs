@@ -215,6 +215,24 @@ pub(crate) fn verb_action(verb: &str) -> Option<(Action, bool)> {
     }
 }
 
+/// Parse a fan percentage written as digits ("50") or as PT-BR number
+/// words ("cinquenta", "vinte e cinco"). Number words reuse the v4
+/// lexicon (`slots::number`) so both routes agree; qualitative values
+/// ("metade", "baixa", "alta", "maximo") map to the same percentages
+/// as in v4. The value must be an integer in 0..=100.
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+fn percentage_value(raw: &str) -> Option<u8> {
+    if !raw.is_empty() && raw.bytes().all(|byte| byte.is_ascii_digit()) {
+        let value: u8 = raw.parse().ok()?;
+        return (value <= 100).then_some(value);
+    }
+    let value = crate::contextual::slots::number(raw)?;
+    if !value.is_finite() || value.fract() != 0.0 || !(0.0..=100.0).contains(&value) {
+        return None;
+    }
+    Some(value as u8)
+}
+
 pub(crate) fn percentage_parts(value: &str) -> Option<(&str, u8)> {
     let (target, raw_percentage) = [" em ", " para "]
         .iter()
@@ -225,13 +243,7 @@ pub(crate) fn percentage_parts(value: &str) -> Option<(&str, u8)> {
         })
         .max_by_key(|(target, _)| target.len())?;
     let digits = raw_percentage.strip_suffix(" por cento")?;
-    if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
-        return None;
-    }
-    let percentage: u8 = digits.parse().ok()?;
-    if percentage > 100 {
-        return None;
-    }
+    let percentage = percentage_value(digits)?;
     let target = target
         .strip_prefix("a velocidade do ")
         .or_else(|| target.strip_prefix("a velocidade da "))
@@ -248,13 +260,7 @@ pub(crate) fn percentage_range(value: &str) -> Option<(usize, usize)> {
             value.rfind(marker).and_then(|index| {
                 let after = &value[index + marker.len()..];
                 let digits = after.strip_suffix(" por cento")?;
-                if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
-                    return None;
-                }
-                let percentage: u8 = digits.parse().ok()?;
-                if percentage > 100 {
-                    return None;
-                }
+                percentage_value(digits)?;
                 Some((index, value.len()))
             })
         })
@@ -362,6 +368,9 @@ fn resolve_primary_areas(
         } else {
             targets.extend(candidates.iter().map(|entity| entity.registry_id.clone()));
         }
+    }
+    if targets.is_empty() || targets.len() > MAX_TARGETS_PER_OPERATION {
+        return Resolution::NoMatch;
     }
     Resolution::Match(targets.into_iter().collect())
 }
@@ -641,9 +650,79 @@ mod tests {
         ));
         assert_eq!(percentage_parts("o ventilador em 101 por cento"), None);
         assert_eq!(
-            percentage_parts("o ventilador em cinquenta por cento"),
+            percentage_parts("o ventilador em cento e cinquenta por cento"),
             None
         );
+    }
+
+    #[test]
+    fn percentage_accepts_number_words() {
+        assert_eq!(
+            percentage_parts("o ventilador em cinquenta por cento"),
+            Some(("o ventilador", 50))
+        );
+        assert_eq!(
+            percentage_parts("o ventilador em vinte e cinco por cento"),
+            Some(("o ventilador", 25))
+        );
+        assert_eq!(
+            percentage_parts("o ventilador em cem por cento"),
+            Some(("o ventilador", 100))
+        );
+        assert_eq!(
+            percentage_parts("o ventilador em zero por cento"),
+            Some(("o ventilador", 0))
+        );
+        assert_eq!(
+            percentage_parts("o ventilador em cento e um por cento"),
+            None
+        );
+        assert_eq!(percentage_parts("o ventilador em duzentos por cento"), None);
+    }
+
+    #[test]
+    fn split_turn_off_verb_is_rejoined() {
+        let catalog = catalog(vec![entity_with(
+            "one",
+            "light.one",
+            "luz da sala",
+            vec![Action::TurnOff],
+        )]);
+        for text in [
+            "Desde liga a luz da sala.",
+            "Des liga a luz da sala.",
+            "Desde ligue a luz da sala.",
+        ] {
+            assert_eq!(
+                interpret(&InterpretRequest {
+                    catalog: catalog.clone(),
+                    text: text.to_owned(),
+                    version: 1,
+                }),
+                plan(Action::TurnOff, vec!["one"]),
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn primary_area_resolution_is_capped_at_32_targets() {
+        let entities: Vec<CatalogEntity> = (0..40)
+            .map(|index| CatalogEntity {
+                actions: vec![Action::TurnOn, Action::TurnOff, Action::GetState],
+                area_id: Some("sala".to_owned()),
+                domain: "light".to_owned(),
+                entity_id: format!("light.sala{index}"),
+                names: vec![format!("luz {index} da sala")],
+                registry_id: format!("light{index}"),
+                is_primary: None,
+            })
+            .collect();
+        let catalog = area_catalog(entities);
+        assert!(matches!(
+            resolve_target("luz da sala", Action::TurnOn, &catalog),
+            Resolution::NoMatch
+        ));
     }
 
     #[test]

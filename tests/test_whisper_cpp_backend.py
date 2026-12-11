@@ -132,7 +132,7 @@ class WhisperCppCatalogTests(unittest.TestCase):
             'parakeet_ultra_q8', 'parakeet_ultra_q4', 'phonon_2_5', 'nemotron_unified_0_6b',
         }
         self.assertTrue(expected_existing.issubset(set(catalog.CATALOG)))
-        self.assertEqual(len(catalog.CATALOG), 18)
+        self.assertEqual(len(catalog.CATALOG), 20)
         self.assertEqual(catalog.CATALOG['whisper_small']['runtime'], 'faster-whisper')
 
         small = catalog.CATALOG['whisper_cpp_small']
@@ -150,7 +150,7 @@ class WhisperCppCatalogTests(unittest.TestCase):
         self.assertTrue(med['language_fixed'])
 
         registry = json.loads((ROOT / 'arandu_stack/model_registry/models.json').read_text(encoding='utf-8'))
-        self.assertEqual(registry['counts']['stt'], 15)
+        self.assertEqual(registry['counts']['stt'], 16)
         reg_ids = {m['id']: m for m in registry['items']}
         self.assertIn('whisper_cpp_small', reg_ids)
         self.assertIn('whisper_cpp_medium', reg_ids)

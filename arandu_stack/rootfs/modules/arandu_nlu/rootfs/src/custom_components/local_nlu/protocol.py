@@ -247,6 +247,9 @@ def parse_v2_plan(value: Any) -> PlanV2:
     if not 1 <= len(raw_operations) <= 4:
         raise ProtocolError("operations")
     operations = tuple(_parse_v2_operation(operation) for operation in raw_operations)
+    if any(operation.action == "get_state" for operation in operations):
+        if len(operations) != 1:
+            raise ProtocolError("query_chain")
     affected: set[str] = set()
     for operation in operations:
         for target in operation.targets:
@@ -309,6 +312,9 @@ def parse_v3_plan(value: Any) -> PlanV3:
         if not 1 <= len(raw_operations) <= 4:
             raise ProtocolError("operations")
         operations = tuple(_parse_v2_operation(operation) for operation in raw_operations)
+        if any(operation.action == "get_state" for operation in operations):
+            if len(operations) != 1:
+                raise ProtocolError("query_chain")
         affected: set[str] = set()
         for operation in operations:
             for target in operation.targets:

@@ -33,11 +33,18 @@ def cancellation(text):
     for i, token in enumerate(tokens):
         if token not in _MID_CANCEL:
             continue
+        start = max(0, i - 4)
+        for j in range(i - 1, start - 1, -1):
+            if tokens[j] in {'e', 'mas', 'porem'}:
+                start = j + 1
+                break
+        prefix = tokens[start:i]
         # "não cancela" é negação ("não cancele"), não um pedido de cancelamento.
-        if i and tokens[i - 1] in _NEGATIONS:
+        if any(t in _NEGATIONS for t in prefix):
             continue
         # "abre/fecha a cancela": a cancela (portão) é o alvo do comando.
-        if i >= 2 and tokens[i - 1] == 'a' and tokens[i - 2] in _GATE_VERBS:
+        if any(t in _GATE_VERBS for t in prefix) and any(
+                t in {'a', 'uma'} for t in prefix):
             continue
         # "cancela o timer/alarme/...": cancelamento com escopo, resolvido
         # pela gramática NLU em vez de abortar a execução em curso.

@@ -65,6 +65,58 @@ class TestContextualLexical(unittest.TestCase):
                      'tá fazendo quantos graus no quarto', 'onde tá meu telefone', 'bota meu Spotify pra tocar'):
             self.assertEqual(self.correct(text)['text'], text)
 
+    def test_split_action_verbs_rejoined(self):
+        # Auditoria do corretor, 2026-12-07 (tarefa painel #1): o ASR parte
+        # verbos de ação ("desliga" -> "desde liga") e nenhuma camada os
+        # rejuntava. A junção só acontece em posição de comando e com alvo.
+        for raw, expected in (
+                ('desde liga a luz', 'desliga a luz'),
+                ('desde liga o ventilador', 'desliga o ventilador'),
+                ('desde ligar a tv', 'desligar a tv'),
+                ('desde ligue a luz do quarto', 'desligue a luz do quarto'),
+                ('des liga a luz', 'desliga a luz'),
+                ('desli ga a luz', 'desliga a luz'),
+                ('a acende a luz', 'acende a luz'),
+                ('acen de a luz', 'acende a luz'),
+                ('a paga a luz', 'apaga a luz'),
+                ('apa ga a luz', 'apaga a luz'),
+                ('a cender a luz', 'acender a luz'),
+                ('a pagar a luz', 'apagar a luz'),
+                ('li ga o ventilador', 'liga o ventilador'),
+                ('au menta o volume', 'aumenta o volume'),
+                ('di minui o volume', 'diminui o volume'),
+                ('a bre a porta', 'abre a porta'),
+                ('fe cha a porta', 'fecha a porta'),
+                ('des trava a porta', 'destrava a porta'),
+                ('tra va a porta', 'trava a porta'),
+                ('não desde liga a luz', 'não desliga a luz'),
+                ('liga a tv e desde liga o ventilador', 'liga a tv e desliga o ventilador'),
+                ('liga a te ve da sala', 'liga a TV da sala'),
+                ('liga a te ve', 'liga a TV'),
+                ('desliga a te ve', 'desliga a TV')):
+            with self.subTest(raw=raw):
+                self.assertEqual(self.correct(raw)['text'].casefold(), expected.casefold())
+
+    def test_split_repair_never_rewrites_free_speech(self):
+        # Controlos da mesma auditoria: a junção não pode tocar em fala
+        # livre nem em "a paga"/"a liga" com outro sentido.
+        for text in ('desde ontem não vejo tv', 'a luz está ligada desde as oito',
+                     'a paga mensal está atrasada', 'a liga metálica está quente',
+                     'ele te vê na rua', 'ele acende a luz e te vê na rua'):
+            with self.subTest(text=text):
+                self.assertEqual(self.correct(text)['text'].casefold(), text.casefold())
+
+    def test_common_everyday_words_preserved(self):
+        # Palavras comuns do dia a dia que faltavam no vocabulário e eram
+        # forçadas para termos próximos errados ("ontem" -> "ONT").
+        for text in ('ontem à noite vi as estrelas', 'quero ver um filme hoje à noite',
+                     'preciso fazer compras amanhã de manhã', 'sempre deixo a luz acesa à noite',
+                     'nunca vi um filme tão bom', 'veja se está chovendo lá fora',
+                     'o mês que vem vou viajar', 'este ano vou aprender a cozinhar',
+                     'dentro de casa está quente', 'toca uma música calma'):
+            with self.subTest(text=text):
+                self.assertEqual(self.correct(text)['text'].casefold(), text.casefold())
+
     def test_forced_unknown_stays_low_confidence(self):
         result = self.correct('liga o xyzqvv')
         token = result['tokens'][-1]

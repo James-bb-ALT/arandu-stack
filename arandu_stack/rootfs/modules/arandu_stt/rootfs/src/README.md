@@ -1,6 +1,6 @@
-# STT 4.1.1 — nove opções locais
+# STT 4.2.1 — dez opções locais
 
-FastConformer original/adaptado e Whisper Tiny/Base/Small são preservados. Novos IDs: `parakeet_ptbr_30s` FP32, `parakeet_ptbr_30s_int8` INT8, `parakeet_tagarela`, `orukeet_int8`, `granite_turboctc_q4`. CPU, duas threads por padrão, carga offline após instalação individual verificada. Sem pesos ou Torch no ambiente STT.
+FastConformer original/adaptado e Whisper Tiny/Base/Small são preservados. Outros IDs: `parakeet_ptbr_30s` FP32, `parakeet_ptbr_30s_int8` INT8, `parakeet_tagarela`, `orukeet_int8`, `granite_turboctc_q4` e `nemotron_ptbr_int4` experimental. CPU, duas threads por padrão, carga offline após instalação individual verificada. Sem pesos ou Torch no ambiente STT.
 
 Dashboard e AI Lab usam o mesmo catálogo: gravação/upload/player, comparação sequencial, RAW/FINAL, carga/inferência/total, WER/CER, exportação e aplicação confirmada com rollback. Portas e identificador Wyoming preservados. Consulte `docs/STT-MULTIMODEL.md` na raiz para licenças, tamanhos, revisões, validação e limitações. A nova variante INT8 ainda exige benchmark acústico local para comparação válida. Fluid Speech Pro não oferece idioma PT-BR declarado; Granite Q8_0 e Q6_K não têm assets verificados neste checkpoint.
 

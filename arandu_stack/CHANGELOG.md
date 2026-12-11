@@ -1,9 +1,19 @@
+# 12.0.0 — LLM multi-backend (2026-12-11)
+
+- **Engines de inferência local (LLM 3.0.0):** interface comum e registo de engines com seleção explícita (sem AUTO nem fallback silencioso): llama.cpp (referência, padrão inalterado), ik_llama.cpp, BitNet apenas via ik_llama.cpp `iq2_bn_r4`, Pithos, Prism/Bonsai e OpenVINO GenAI experimentais; Strata documentado como inviável no hardware-alvo, sem adaptador fictício.
+- **Hardware e presets:** deteção CPU/flags/RAM/NUMA/GPU/VRAM/CUDA e presets AVX2 legacy, modern, low latency, throughput, low VRAM, Pascal, híbrido, multi-GPU e custom; o Skylake cliente do i5-6500T não ativa AVX-512/VNNI/AMX.
+- **Painel:** configuração de engine/dispositivo/preset/batch/KV/prompt cache/repacking/speculative/limites/keep-alive, indicadores de engines e hardware, perfis por (modelo, engine) e LLM Benchmark Lab com auto-tuning apenas recomendatório.
+- **Resiliência e medições:** fallback explícito e identificado, cancelamento de geração, keep-alive e monitoramento periódico de RAM e VRAM NVIDIA para subprocessos. O monitor não é teto rígido; OpenVINO em processo recusa limites. O benchmark mede TTFT via streaming quando suportado e compara configurações efetivamente executadas.
+- **Registos de modelos:** serviço como fonte canónica; catálogo do painel e registo unificado espelham `compatible_engines`. Inclui Bonsai 1.7B Q1_0 e Qwen3 0.6B OpenVINO INT4 com revisão e hashes pinados. O OpenVINO foi exercitado em CPU com saída JSON estruturada neste ambiente; GPU Intel, hardware alvo, execução Prism e qualidade PT-BR ainda não foram validados.
+- **Validação:** testes unitários/integração com mocks nesta VM; benchmarks e validação em i5-6500T, Xeon+GTX 1650/P100 e Home Assistant real ficam pendentes — nenhum resultado simulado é apresentado como real.
+
 # 11.4.9 — Correções pro STT e feedback de cancelamento (2026-12-08)
 
 - **Cancelamento no meio da frase (`voice_controls.py`):** "cancela"/"cancelar" (e "cancel", forma do ASR) em qualquer posição da transcrição cancela a execução em curso; antes só funcionava sozinho ou no fim da frase. Cancelamentos com escopo ("cancela o timer/alarme") continuam na gramática NLU; "abre/fecha a cancela" (portão) e "não cancela" (negação) não disparam o cancelamento global.
 - **Feedback falado ao cancelar (`contextual_runtime.py`):** o cancelamento agora responde "Cancelado." (antes era mudo — a reprodução parava e nada era dito). Quando a parada da reprodução é tentada e falha, responde "Não consegui parar a reprodução.".
 - **Corretor STT (`decoder.py`, `asr_confusions.json`):** "cancel" → "cancela"; a isenção de aliases no vocabulário aberto restaura ainda as correções curadas ("ventulador", "temperatua") em produção.
 - **Versões:** NLU `0.7.2`, STT `4.2.1`, integração `11.4.9`. Validação no Home Assistant real pendente. Detalhes em `STT-CANCEL-FEEDBACK-2026-12-08.md`.
+
 # 11.4.8 — Consolidação STT, auditoria NLU e Nemotron 3.5 PT-BR (2026-12-08)
 
 - **Corretor ortográfico STT (`arandu_stt` — PR #31 + revisão):** Rejunção de verbos partidos (`desde liga` -> `desliga`, `des liga`, `a paga`, etc.) e `te ve` -> `TV` (inclusive em fim de frase como `liga a te ve`) com gating de posição de comando/verbo anterior; desacoplamento das constantes em `contextual_lexical/split_constants.py` (removendo dependência transitiva de `rapidfuzz.process` no carregamento do servidor); deduplicação de ações adjacentes restrita a duplicações reais (`liga liga`, `desliga liga`) com alvo para não colapsar `liga desliga`.

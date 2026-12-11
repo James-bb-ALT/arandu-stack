@@ -39,7 +39,7 @@ RUN ldconfig
 ENV TRANSCRIBE_LIBRARY=/usr/local/lib/libtranscribe.so
 COPY rootfs/modules /opt/modules
 RUN python -m venv --system-site-packages /opt/venvs/decision && /opt/venvs/decision/bin/pip install --no-cache-dir '/opt/modules/arandu_decision/rootfs/src[gpu]' && /opt/venvs/decision/bin/pip check
-RUN python -m venv --system-site-packages /opt/venvs/llm && /opt/venvs/llm/bin/pip install --no-cache-dir /opt/modules/arandu_llm/rootfs/src && /opt/venvs/llm/bin/pip check
+RUN python -m venv --system-site-packages /opt/venvs/llm && /opt/venvs/llm/bin/pip install --no-cache-dir '/opt/modules/arandu_llm/rootfs/src[openvino]' && /opt/venvs/llm/bin/pip check
 RUN python -m venv /opt/venvs/stt && /opt/venvs/stt/bin/pip install --no-cache-dir -r /opt/modules/arandu_stt/rootfs/src/arandu_stt/requirements.txt && /opt/venvs/stt/bin/pip check && /opt/venvs/stt/bin/pip install --no-deps /opt/transcribe-wheels/*.whl
 RUN python -m venv --system-site-packages /opt/venvs/phonon && /opt/venvs/phonon/bin/pip install --no-cache-dir -r /opt/modules/arandu_stt/rootfs/src/arandu_stt/requirements-phonon.txt && /opt/venvs/phonon/bin/pip check
 RUN if [ "$ENABLE_NEMOTRON_RUNTIME" = "1" ]; then \

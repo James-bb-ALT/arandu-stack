@@ -168,21 +168,95 @@ def completion_schema(catalog, ids):
 
 
 class Llama:
+    """Resident-process holder; engine selection is explicit in settings.
+
+    Historical name retained for retrocompatibility.  The actual backend is
+    described by arandu_llm.engine.EngineConfig (default llama.cpp).
+    """
     def __init__(self, root: Path, executable: str | None, threads=2, settings=None):
         self.root, self.executable, self.threads = root, executable, threads
         self.process = None
         self.port = None
         self.active_model = None
+        self.active_engine = None
+        self.openvino_engine = None
+        self._abort_requested = False
+        self._generation_task = None
+        self.resource_guard = None
+        self.resource_error = None
+        self.fallback_from = None
+        self._fallback_signature = None
+        self._preset_hardware = None
         self.phase = "loading"
-        self.settings = {'context_size': 4096, 'temperature': 0.0, 'max_tokens': 192, **(settings or {})}
+        self.settings = {'context_size': 4096, 'temperature': 0.0, 'max_tokens': 192,
+                         'llm_engine': 'llama.cpp', 'llm_device': 'cpu', **(settings or {})}
+
+    def engine_config(self):
+        from .engine import EngineConfig
+        data = {k: v for k, v in self.settings.items()
+                if k.startswith('llm_') or k in {'threads', 'threads_batch', 'context_size', 'flash_attention'}}
+        data.setdefault('threads', self.threads)
+        data.setdefault('context_size', self.settings.get('context_size', 4096))
+        # Panel names for the advanced fields.
+        for panel, canonical in {
+            'llm_batch_size': 'batch_size', 'llm_micro_batch_size': 'micro_batch_size',
+            'llm_gpu_layers': 'gpu_layers', 'llm_kv_cache_type': 'kv_cache_type',
+            'llm_prompt_cache': 'prompt_cache',
+            'llm_tensor_repacking': 'tensor_repacking',
+            'llm_speculative_mode': 'speculative_mode',
+            'llm_ram_limit_mb': 'ram_limit_mb',
+            'llm_vram_limit_mb': 'vram_limit_mb',
+            'llm_keep_alive_seconds': 'keep_alive_seconds',
+            'llm_preset': 'preset', 'llm_device': 'device',
+        }.items():
+            if panel in self.settings:
+                data[canonical] = self.settings[panel]
+        config = EngineConfig.from_mapping(data)
+        if config.preset != 'custom':
+            from .hardware import detect_hardware
+            from .engine import apply_hardware_preset
+            if self._preset_hardware is None:
+                self._preset_hardware = detect_hardware()
+            config = apply_hardware_preset(config, self._preset_hardware)
+        return config
+
+    def is_loaded(self):
+        if self.active_engine == 'openvino':
+            return bool(self.openvino_engine and self.openvino_engine.pipeline is not None and self.active_model)
+        return bool(self.process and self.process.returncode is None and self.active_model)
+
+    async def abort_generation(self):
+        task = self._generation_task
+        engine = self.active_engine or self.settings.get('llm_engine', 'llama.cpp')
+        if task is None or task.done():
+            return {'aborted': False, 'engine': engine, 'reason': 'no_active_generation'}
+        self._abort_requested = True
+        if self.active_engine == 'openvino' and self.openvino_engine is not None:
+            await self.openvino_engine.abort_generation()
+        else:
+            task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        return {'aborted': True, 'engine': engine}
+
 
     async def unload(self):
+        if self.resource_guard is not None:
+            if self.resource_guard.error is not None:
+                self.resource_error = self.resource_guard.error
+            await self.resource_guard.close()
+            self.resource_guard = None
+        if self.openvino_engine is not None:
+            await self.openvino_engine.unload_model()
+            self.openvino_engine = None
         if self.process and self.process.returncode is None:
             self.process.kill()
             await self.process.wait()
         self.process = None
         self.port = None
         self.active_model = None
+        self.active_engine = None
+        self.fallback_from = None
+        self._fallback_signature = None
 
     async def infer(self, payload, catalog):
         version=payload.get('contract_version',self.settings.get('contract_version',1))
@@ -195,6 +269,8 @@ class Llama:
             except BaseException:
                 if self.phase=='inference':await self.unload()
                 raise
+        if self.settings.get('llm_engine','llama.cpp') != 'llama.cpp':
+            raise ValueError('Contrato legado só suporta llama.cpp; use contrato v2 para outras engines')
         if self.active_model not in (None,'tucano'):
             await self.unload()
         self.active_model='tucano'
@@ -227,11 +303,24 @@ class Llama:
             port = self.port
         else:
             self.process = await asyncio.create_subprocess_exec(self.executable, "-m", str(model), "--host", "127.0.0.1", "--port", str(port), "-t", str(self.threads), "-tb", str(self.threads), "--poll", "0", "--poll-batch", "0", "-c", str(self.settings['context_size']), "-ngl", "0", "--parallel", "1", "--jinja")
+            from .resource_limits import ResourceGuard
+            self.resource_error = None
+            self.resource_guard = ResourceGuard(self.process, self.engine_config())
+            try:
+                await self.resource_guard.start()
+            except BaseException as exc:
+                from .engine import EngineError
+                if isinstance(exc, EngineError):
+                    self.resource_error = exc
+                await self.unload()
+                raise
             self.port = port
         try:
             async with asyncio.timeout(90), aiohttp.ClientSession() as session:
                 for _ in range(300):
                     if self.process.returncode is not None:
+                        if self.resource_guard and self.resource_guard.error:
+                            raise self.resource_guard.error
                         raise ValueError("llama-server encerrou durante a carga do Tucano/Qwen; consulte os logs do módulo")
                     try:
                         async with session.get(f"http://127.0.0.1:{port}/health", timeout=aiohttp.ClientTimeout(total=1)) as response:
@@ -242,6 +331,8 @@ class Llama:
                     await asyncio.sleep(.1)
                 else:
                     raise TimeoutError("Carregamento Tucano/Qwen excedeu 30 segundos")
+                if self.resource_guard:
+                    await self.resource_guard.check(require_gpu_process=True)
                 load_ms = 0 if warm else (time.perf_counter() - started) * 1000
                 self.phase = "retrieval"
                 context, ids = prompt_context(payload, catalog)

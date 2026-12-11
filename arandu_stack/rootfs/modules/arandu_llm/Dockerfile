@@ -7,6 +7,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends libstdc++6 && r
 ENV PYTHONUNBUFFERED=1 ARANDU_BIND_HOST=0.0.0.0 HF_HOME=/data/hub
 COPY --from=llama /llama/build/bin/llama-server /usr/local/bin/llama-server
 COPY rootfs/src /opt/arandu-llm
-RUN pip install --no-cache-dir /opt/arandu-llm
+RUN pip install --no-cache-dir '/opt/arandu-llm[openvino]' && pip check
 COPY run.py /opt/run.py
 CMD ["python", "/opt/run.py"]

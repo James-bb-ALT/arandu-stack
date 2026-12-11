@@ -11,4 +11,4 @@ if options.get("auto_download"):
     install(root)
 for key in ("SUPERVISOR_TOKEN", "HASSIO_TOKEN", "HA_TOKEN"):
     os.environ.pop(key, None)
-web.run_app(create_app(root, "/usr/local/bin/llama-server", int(options.get("threads", 2))), host="0.0.0.0", port=11558, access_log=None)
+web.run_app(create_app(root, "/usr/local/bin/llama-server", int(options.get("threads", 2)), runtime_settings=options), host="0.0.0.0", port=11558, access_log=None)

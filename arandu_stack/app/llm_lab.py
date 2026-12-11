@@ -1,4 +1,8 @@
-"""LLM Model Manager and Lab for Arandu Assistant.
+"""LLM Model Manager and Lab for Arandu Assistant (legacy library).
+
+NOT instantiated by server.py: production model control goes through
+server.llm_control() -> LLM service /infer.  Kept for its tested download/
+memory helpers; do not treat its accounting as production residency.
 
 Coordinates model catalog, atomic GGUF downloads, memory residency policies,
 safe model switching with rollback, and cooperative headroom management for STT/TTS.
@@ -38,7 +42,7 @@ class LLMModelManager:
     def __init__(
         self,
         data_dir: Path | str,
-        upstream_port: int = 11570,
+        upstream_port: int = 11558,
         total_memory_budget_mb: int = 2048,
     ):
         self.data_dir = Path(data_dir)

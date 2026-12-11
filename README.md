@@ -1,5 +1,11 @@
 # Arandu Assistant
 
+**v12.0.0 — LLM multi-backend:** seleção explícita de engines, perfis por
+modelo e engine, limites monitorados, benchmark e comparação de threads.
+Os backends alternativos são experimentais e exigem artefatos e modelos
+compatíveis; medições em hardware de destino e Home Assistant permanecem
+pendentes. Consulte [arquitetura, instalação e limitações](docs/LLM-MULTI-BACKEND.md).
+
 **v11.4.9 — Cancelamento por voz:** corrige o reconhecimento de “cancel”,
 trata “cancela” em frases e fornece confirmação falada. A validação em
 Home Assistant e satélite reais permanece pendente.
@@ -26,9 +32,9 @@ O STT oferece dez opções, incluindo FastConformer, Whisper, Parakeet, Orukeet,
 
 Decision 2.0: [algoritmo, validação A/B e limites](docs/DECISION-v2.0.0.md).
 
-LLM 2.0: [planos tipados, modelos, comparação real e limites](docs/LLM-v2.0.0.md).
+LLM 3.0: [engines, benchmark e limites](docs/LLM-MULTI-BACKEND.md); [contratos tipados v2](docs/LLM-v2.0.0.md).
 
-**Versões: app 11.4.9 / HACS 11.4.9 / NLU 0.7.2 / Decision 3.0.0 / LLM 2.0.0 / STT 4.2.1 / TTS 0.2.2.** [Histórico de alterações](arandu_stack/CHANGELOG.md).
+**Versões: app 12.0.0 / HACS 12.0.0 / NLU 0.7.2 / Decision 3.0.0 / LLM 3.0.0 / STT 4.2.1 / TTS 0.2.2.** [Histórico de alterações](arandu_stack/CHANGELOG.md).
 
 HACS 3.0.1: pedidos não compreendidos em origens ReSpeaker recebem apenas
 “Não entendi.” e encerram o diálogo. Identificação pelo dispositivo registrado

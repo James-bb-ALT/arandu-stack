@@ -32,7 +32,11 @@ class TestLLMCatalog(unittest.TestCase):
             self.assertIn('repo', info)
             self.assertIn('revision', info)
             self.assertIn('file', info)
-            self.assertTrue(info['file'].endswith('.gguf'))
+            if info.get('format') == 'openvino-ir':
+                self.assertTrue(info['files'])
+                self.assertEqual(sum(f['size'] for f in info['files']), info['size'])
+            else:
+                self.assertTrue(info['file'].endswith('.gguf'))
             self.assertIn('memory_limit_mb', info)
 
     def test_validate_model_id_success_and_failure(self):

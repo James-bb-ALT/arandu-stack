@@ -56,17 +56,17 @@ def _build_200_aliases() -> list[dict]:
     return rows
 
 
-def test_model_registry_25_items_and_lifecycle():
+def test_model_registry_counts_and_lifecycle():
     import model_registry
     from arandu_llm import models as llm_models
     from arandu_stt import model_download as stt_dl
 
     reg = model_registry.load_registry()
-    assert reg["counts"] == {"stt": 16, "tts": 6, "decision": 3, "llm": 7}
-    assert len(reg["items"]) == 32
+    assert reg["counts"] == {"stt": 16, "tts": 6, "decision": 3, "llm": 8}
+    assert len(reg["items"]) == 33
 
     # R12: 5 downloadable LLMs unlocked in arandu_llm.models + legacy alias qwen3-0.6b
-    for key in ("tucano", "qwen3", "lfm2.5-1.2b", "lfm3-1.7b", "qwen3-1.7b"):
+    for key in ("tucano", "qwen3", "lfm2.5-1.2b", "lfm3-1.7b", "qwen3-1.7b", "bonsai-1.7b"):
         assert key in llm_models.MODELS
     assert llm_models.resolve_model_key("qwen3-0.6b") == "qwen3"
     assert model_registry.resolve_legacy_id("qwen3-0.6b") == "qwen3"

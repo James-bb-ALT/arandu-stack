@@ -116,6 +116,20 @@ class CompatibilityTests(unittest.TestCase):
         with self.assertRaises(EngineError):
             validate_model_engine("qwen-ir", "llama.cpp", {"format": "openvino-ir"})
 
+    def test_pinned_bonsai_metadata_matches_panel_and_registry(self):
+        from arandu_stack.app import llm_catalog, model_registry
+        info = MODELS['bonsai-1.7b']
+        registry = model_registry.get_model('bonsai-1.7b')
+        panel = llm_catalog.MODELS['bonsai-1.7b']
+        self.assertEqual(info['revision'], registry['revision_immutable'])
+        self.assertEqual(info['sha256'], registry['files'][0]['sha256'])
+        self.assertEqual(info['size'], registry['files'][0]['size'])
+        self.assertEqual(info['sha256'], panel['sha256'])
+        self.assertEqual(info['compatible_engines'], ['prism'])
+        validate_model_engine('bonsai-1.7b', 'prism', info)
+        with self.assertRaises(EngineError):
+            validate_model_engine('bonsai-1.7b', 'llama.cpp', info)
+
 
 class AdapterTests(unittest.IsolatedAsyncioTestCase):
     async def test_resource_manager_serializes_switch_and_restores_previous_on_failure(self):

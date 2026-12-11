@@ -63,8 +63,8 @@ Versões: app/HACS 12.0.0, LLM 3.0.0 (nova etapa de release; resolve a discrepâ
 - Sem Home Assistant, mini-PC i5-6500T, Xeon+GTX 1650/P100 nesta VM:
   desempenho real, HD 530/OpenVINO, Pithos LFM2.5-1.2B, Prism AVX2,
   BitNet+PPL, CUDA/Pascal e aplicação/rollback no HA ficam por validar.
-- Catálogo atual só tem GGUF pinados: Prism/BitNet/OpenVINO exigem modelos
-  Bonsai/`iq2_bn_r4`/IR pinados antes de seleção em produção (a validação
+- O catálogo inclui Bonsai Q1_0 pinado, ainda sem validação física. BitNet e
+  OpenVINO exigem modelos `iq2_bn_r4`/IR pinados antes de seleção em produção (a validação
   recusa pares incompatíveis explicitamente).
 - Gráficos do Benchmark Lab: dados/histórico/exportação prontos; visualização
   rica no AI Lab HA fica como trabalho seguinte.

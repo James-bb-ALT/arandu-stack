@@ -257,6 +257,19 @@ class Migration(unittest.IsolatedAsyncioTestCase):
 
 
 class Installation(unittest.TestCase):
+    def test_model_download_enforces_deadline_between_partial_reads(self):
+        from arandu_llm.models import MODELS, install
+        good = b'GGUF fixture valid'
+        info = {**MODELS['tucano'], 'file':'fixture.gguf', 'size':len(good),
+                'sha256':hashlib.sha256(good).hexdigest()}
+        with tempfile.TemporaryDirectory() as directory, patch.dict(MODELS, {'tucano':info}), \
+             patch('urllib.request.urlopen', return_value=io.BytesIO(good)), \
+             patch('arandu_llm.models.time.monotonic', side_effect=[0, 0, 301]):
+            with self.assertRaises(TimeoutError):
+                install(Path(directory), 'tucano')
+            self.assertFalse((Path(directory) / 'tucano' / 'fixture.gguf').exists())
+            self.assertFalse(list(Path(directory).glob('llm-staging-*')))
+
     def test_pinned_staging_verifies_and_recovers_without_promoting_bad_bytes(self):
         from arandu_llm.models import MODELS,install
         good=b'GGUF fixture valid';bad=b'GGUF fixture wrong'
@@ -294,7 +307,7 @@ class Service(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(result['generated_tokens'],0)
             status=await client.get('/status',headers=headers)
             models=(await status.json())['models']
-            self.assertEqual({m['id'] for m in models},{'tucano','qwen3','lfm2.5-1.2b','lfm3-1.7b','qwen3-1.7b'})
+            self.assertEqual({m['id'] for m in models},{'tucano','qwen3','lfm2.5-1.2b','lfm3-1.7b','qwen3-1.7b','bonsai-1.7b'})
             self.assertTrue(all(not m['installed'] and not m['loaded'] for m in models))
 
     async def test_sse_measures_real_first_content_and_rejects_truncation(self):

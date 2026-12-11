@@ -114,6 +114,18 @@ MODELS['qwen3'] = {
     'max_context': 32768, 'quantization': 'Q8_0',
     'description': 'Qwen3 0.6B experimental; candidato à meta de 30 tok/s no i5-6500T.',
 }
+MODELS['bonsai-1.7b'] = {
+    'id': 'bonsai-1.7b', 'name': 'Bonsai 1.7B Q1_0 · experimental', 'family': 'qwen',
+    'parameters': '1.7B', 'kind': 'llm', 'license': 'Apache-2.0',
+    'repo': 'prism-ml/Bonsai-1.7B-gguf',
+    'revision': '210a9e99f79cb184909d49595906526eb2b3dd9a',
+    'file': 'Bonsai-1.7B-Q1_0.gguf', 'size': 248302272,
+    'sha256': '3d7c6c90dd98717a203adb22d5eacd2581850e40aa5327e144b97766cae5f7e3',
+    'runtime': 'Prism llama.cpp fork', 'thinking': True, 'experimental': True,
+    'recommended': False, 'memory_limit_mb': None, 'default_context': 4096,
+    'max_context': 32768, 'quantization': 'Q1_0',
+    'description': 'Modelo Q1_0 experimental; requer build Prism compatível e validação local.',
+}
 # Mirror of the canonical service registry (arandu_llm.models.MODELS).
 _COMPAT = {
     'tucano': ['llama.cpp', 'ik_llama.cpp'],
@@ -121,6 +133,7 @@ _COMPAT = {
     'lfm2.5-1.2b': ['llama.cpp', 'ik_llama.cpp', 'pithos'],
     'lfm3-1.7b': ['llama.cpp', 'ik_llama.cpp', 'pithos'],
     'qwen3-1.7b': ['llama.cpp', 'ik_llama.cpp'],
+    'bonsai-1.7b': ['prism'],
 }
 for _mid, _info in MODELS.items():
     _info.update(format='gguf', compatible_engines=_COMPAT[_mid])

@@ -39,6 +39,15 @@ outra engine automaticamente.
 | OpenVINO | experimental | IR | Intel CPU/iGPU; HD 530 por validar no mini-PC; não lê GGUF |
 | Strata | indisponível | — | sem CPU-only útil/Pascal/modelos pequenos; só referência |
 
+O catálogo inclui [Bonsai 1.7B Q1_0](https://huggingface.co/prism-ml/Bonsai-1.7B-gguf)
+na revisão `210a9e99f79cb184909d49595906526eb2b3dd9a`, com tamanho e SHA-256
+verificados após download local; o instalador também validou o arquivo por
+staging local. A execução com Prism e a qualidade
+PT-BR ainda precisam de testes físicos. Um candidato BitNet `iq2_bn_r4`
+[publicado por tdh111](https://huggingface.co/tdh111/bitnet-b1.58-2B-4T-GGUF)
+informa que seu template de conversa embutido está incorreto; não é anunciado
+para instalação até que o template e a execução sejam validados.
+
 Artefactos nativos experimentais nunca são descarregados implicitamente:
 `install_engine` apenas confirma presença. Modelos também só são instalados
 explicitamente, com tamanho/licença/origem no catálogo.

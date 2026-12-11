@@ -165,13 +165,16 @@ class LLMDownloadManager:
                 deadline = time.monotonic() + timeout
 
                 with urllib.request.urlopen(req, timeout=30) as resp, tmp_path.open('wb') as f:
+                    read_chunk = getattr(resp, 'read1', resp.read)
                     while True:
                         if cancel_event.is_set():
                             raise DownloadCancelledError(f"Download do modelo {model_id} cancelado pelo usuário")
                         if time.monotonic() > deadline:
                             raise TimeoutError(f"Download do modelo {model_id} excedeu o timeout de {timeout}s")
 
-                        block = resp.read(chunk_size)
+                        block = read_chunk(min(chunk_size, 64 * 1024))
+                        if time.monotonic() > deadline:
+                            raise TimeoutError(f"Download do modelo {model_id} excedeu o timeout de {timeout}s")
                         if not block:
                             break
                         f.write(block)

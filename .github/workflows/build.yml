@@ -68,6 +68,10 @@ jobs:
             tests/test_llm_503_regression.py \
             tests/test_llm_residency_integration.py \
             tests/test_llm_conversation_delivery.py \
+            tests/test_llm_v2.py \
+            tests/test_llm_catalog.py \
+            tests/test_llm_downloads.py \
+            tests/test_model_memory.py \
             tests/test_llm_engines.py \
             tests/test_llm_hardware.py \
             arandu_stack/rootfs/modules/arandu_llm/rootfs/src/tests/test_llm_benchmark_autotune.py \

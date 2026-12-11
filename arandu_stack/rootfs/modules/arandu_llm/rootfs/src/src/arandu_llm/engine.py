@@ -103,7 +103,7 @@ CAPABILITIES: dict[str, EngineCapabilities] = {
         "features must remain disabled/confined. LFM2.5-1.2B is unvalidated."),
     "prism": EngineCapabilities(
         "prism", "Prism (llama.cpp fork)", "experimental", ("gguf",),
-        ("bonsai", "dense"), ("Q1_0", "PQ2_0", "Q2_0_g64"), DEVICES, True,
+        ("bonsai", "qwen3", "dense"), ("Q1_0", "PQ2_0", "Q2_0_g64"), DEVICES, True,
         True, True, True, True, True, False, 131072, "MIT",
         "https://github.com/PrismML-Eng/llama.cpp",
         "operator-pinned prism build required", "ARANDU_PRISM_SERVER",
@@ -136,6 +136,7 @@ MODEL_ENGINE_COMPATIBILITY = {
     "lfm2.5-1.2b": ("llama.cpp", "ik_llama.cpp", "pithos"),
     "lfm3-1.7b": ("llama.cpp", "ik_llama.cpp", "pithos"),
     "qwen3-1.7b": ("llama.cpp", "ik_llama.cpp"),
+    "bonsai-1.7b": ("prism",),
 }
 
 

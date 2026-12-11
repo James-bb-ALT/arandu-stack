@@ -37,6 +37,11 @@ MODELS = {
         'file':'Qwen_Qwen3-1.7B-Q4_K_M.gguf','size':1282439584,
         'sha256':'72c5c3cb38fa32d5256e2fe30d03e7a64c6c79e668ad84057e3bd66e250b24fb',
         'runtime':'llama.cpp / CPU','thinking':True,'experimental':True},
+    'bonsai-1.7b':{'name':'Bonsai 1.7B Q1_0 · experimental','kind':'llm','license':'Apache-2.0',
+        'repo':'prism-ml/Bonsai-1.7B-gguf','revision':'210a9e99f79cb184909d49595906526eb2b3dd9a',
+        'file':'Bonsai-1.7B-Q1_0.gguf','size':248302272,
+        'sha256':'3d7c6c90dd98717a203adb22d5eacd2581850e40aa5327e144b97766cae5f7e3',
+        'runtime':'Prism llama.cpp fork','thinking':True,'experimental':True},
 }
 
 ALIASES = {'qwen3-0.6b': 'qwen3'}
@@ -49,6 +54,7 @@ _MODEL_ENGINE_META = {
     'lfm2.5-1.2b': ('lfm2', 'Q4_0', ('llama.cpp', 'ik_llama.cpp', 'pithos')),
     'lfm3-1.7b': ('lfm3', 'Q4_0', ('llama.cpp', 'ik_llama.cpp', 'pithos')),
     'qwen3-1.7b': ('qwen3', 'Q4_K_M', ('llama.cpp', 'ik_llama.cpp')),
+    'bonsai-1.7b': ('qwen3', 'Q1_0', ('prism',)),
 }
 for _key, (_arch, _quant, _engines) in _MODEL_ENGINE_META.items():
     MODELS[_key].update(format='gguf', architecture=_arch, quantization=_quant,
@@ -107,10 +113,15 @@ def install(root,key='tucano'):
     with tempfile.TemporaryDirectory(prefix='llm-staging-',dir=root) as temporary:
         stage=Path(temporary);path=stage/info['file']
         url=f"https://huggingface.co/{info['repo']}/resolve/{info['revision']}/{info['file']}"
+        deadline=time.monotonic()+300
         with urllib.request.urlopen(url,timeout=30) as response,path.open('wb') as file:
-            size=0;deadline=time.monotonic()+300
-            while block:=response.read(1024*1024):
+            size=0
+            read_chunk=getattr(response,'read1',response.read)
+            while True:
                 if time.monotonic()>deadline:raise TimeoutError('Download GGUF excedeu 300 s')
+                block=read_chunk(64*1024)
+                if time.monotonic()>deadline:raise TimeoutError('Download GGUF excedeu 300 s')
+                if not block:break
                 size+=len(block)
                 if size>info['size']:raise ValueError('Download excedeu tamanho pinado')
                 file.write(block)

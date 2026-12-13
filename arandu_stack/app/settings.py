@@ -89,6 +89,7 @@ FIELDS = {
              ('parakeet_ultra_q4', 'Parakeet Ultra Q4_K_M (variante)'),
              ('phonon_2_5', 'Phonon 2.5 (CPU compacto)'),
              ('nemotron_unified_0_6b', 'NVIDIA Nemotron Unified ASR 0.6B (experimental)'),
+             ('nemotron_ptbr_int4', 'Nemotron 3.5 ASR PT-BR INT4 (experimental)'),
              ('whisper_cpp_small', 'Whisper Small (FP16) — whisper.cpp'),
              ('whisper_cpp_small_q8_0', 'Whisper Small Q8_0 — whisper.cpp'),
              ('whisper_cpp_small_q5_1', 'Whisper Small Q5_1 — whisper.cpp'),

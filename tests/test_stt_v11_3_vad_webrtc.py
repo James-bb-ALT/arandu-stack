@@ -297,9 +297,13 @@ def test_catalog_remove_settings_defaults_and_benchmark_negation(tmp_path, monke
     field_keys = {f['id'] for f in app_settings.FIELDS['stt']}
     assert {'vad_enabled', 'vad_threshold', 'noise_suppression', 'ns_level', 'nemotron_streaming_profile'} <= field_keys
 
-    # Catalog includes all 4 new models and supports remove()
-    for mid in ('parakeet_ultra_q8', 'parakeet_ultra_q4', 'phonon_2_5', 'nemotron_unified_0_6b'):
+    # Catalog includes all new models, matches settings.py STT choices, and supports remove()
+    for mid in ('parakeet_ultra_q8', 'parakeet_ultra_q4', 'phonon_2_5', 'nemotron_unified_0_6b', 'nemotron_ptbr_int4'):
         assert mid in model_catalog.CATALOG
+    stt_choices = {choice_id for choice_id, _ in app_settings.FIELDS['stt'][0]['choices']}
+    assert set(model_catalog.CATALOG) == stt_choices
+    for mid in stt_choices:
+        assert app_modules.validate_options('stt', {'stt_model': mid}, tmp_path)['stt_model'] == mid
     target_dir = model_catalog.location(tmp_path, 'phonon_2_5')
     target_dir.mkdir(parents=True)
     weights = target_dir / 'phonon-2.5.fsq'

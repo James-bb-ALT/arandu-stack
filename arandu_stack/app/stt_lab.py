@@ -607,7 +607,7 @@ class STTLab:
             return min(600, 180 + 60 * repetitions)
         if model == 'nemotron_unified_0_6b':
             return min(600, 210 + 45 * repetitions)
-        if model.startswith('whisper_cpp_small') or model in ('parakeet_ptbr_30s', 'parakeet_tagarela', 'parakeet_ultra_q8', 'parakeet_ultra_q4'):
+        if model.startswith('whisper_cpp_small') or model in ('parakeet_ptbr_30s', 'parakeet_tagarela', 'parakeet_ultra_q8', 'parakeet_ultra_q4', 'nemotron_ptbr_int4'):
             return min(420, 120 + 35 * repetitions)
         return min(300, 90 + 25 * (repetitions - 1))
 

@@ -34,7 +34,7 @@ Decision 2.0: [algoritmo, validação A/B e limites](docs/DECISION-v2.0.0.md).
 
 LLM 3.0: [engines, benchmark e limites](docs/LLM-MULTI-BACKEND.md); [contratos tipados v2](docs/LLM-v2.0.0.md).
 
-**Versões: app 12.0.0 / HACS 12.0.0 / NLU 0.7.2 / Decision 3.0.0 / LLM 3.0.0 / STT 4.2.1 / TTS 0.2.2.** [Histórico de alterações](arandu_stack/CHANGELOG.md).
+**Versões: app 12.0.1 / HACS 12.0.1 / NLU 0.7.2 / Decision 3.0.0 / LLM 3.0.0 / STT 4.2.1 / TTS 0.2.2.** [Histórico de alterações](arandu_stack/CHANGELOG.md).
 
 HACS 3.0.1: pedidos não compreendidos em origens ReSpeaker recebem apenas
 “Não entendi.” e encerram o diálogo. Identificação pelo dispositivo registrado

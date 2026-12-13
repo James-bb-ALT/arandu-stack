@@ -278,6 +278,16 @@ def _execute_test_on_engine(
             'inference_mode': _safe_engine_str(engine, 'last_inference_mode', 'offline') or 'offline',
             'persistent_worker': True,
         }
+    elif model == 'nemotron_ptbr_int4':
+        params = {
+            'language': 'pt-BR',
+            'language_fixed': True,
+            'translate': False,
+            'detect_language': False,
+            'chunk_ms': 560,
+            'streaming': 'cache_aware',
+            'persistent_session': True,
+        }
     else:
         params = {'decoding_method': 'greedy_search'}
 
@@ -356,6 +366,8 @@ def _create_configured_backend(model: str, directory: Path, threads: int, memory
         if req_prof:
             engine.streaming_profile = req_prof
         return engine
+    if model == 'nemotron_ptbr_int4' and memory_limit_mb is not None:
+        return create_backend(model, directory, threads, memory_limit_mb=memory_limit_mb)
     return create_backend(model, directory, threads)
 
 

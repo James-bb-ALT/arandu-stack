@@ -1,3 +1,9 @@
+# 12.0.1 — Seleção completa do Nemotron 3.5 PT-BR INT4 no App e AI Lab (2026-12-13)
+
+- **Registro no App Arandu Stack (`settings.py`, `stt_lab.py`, `lab_worker.py`):** Adicionado `nemotron_ptbr_int4` às opções de `stt_model` em `FIELDS['stt']` (desbloqueando seleção pela dashboard WebUI e aplicação em produção via `validate_options` / `stt/apply`), além de timeout e parâmetros explícitos no worker do STT Lab.
+- **Painel AI Lab (`ai_lab_panel.js`):** Adicionado `nemotron_ptbr_int4` ao seletor de motor STT na aba principal do AI Lab.
+- **Sincronização de versão (`12.0.1`):** Atualizados juntos o app (`arandu_stack/config.yaml`, `APP_VERSION`), a integração HACS (`custom_components/local_nlu/manifest.json` + mirror) e o painel (`PANEL_VERSION`).
+
 # 12.0.0 — LLM multi-backend (2026-12-11)
 
 - **Engines de inferência local (LLM 3.0.0):** interface comum e registo de engines com seleção explícita (sem AUTO nem fallback silencioso): llama.cpp (referência, padrão inalterado), ik_llama.cpp, BitNet apenas via ik_llama.cpp `iq2_bn_r4`, Pithos, Prism/Bonsai e OpenVINO GenAI experimentais; Strata documentado como inviável no hardware-alvo, sem adaptador fictício.
